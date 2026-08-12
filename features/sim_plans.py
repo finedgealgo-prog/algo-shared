@@ -85,9 +85,21 @@ def resolve_user_plan(user_id: Any) -> dict:
     subscription's plan if one exists and isn't expired/cancelled, else the
     Free plan. Never raises — falls back to `{}` only if even the Free plan
     doc is missing (shouldn't happen once seeded).
+
+    NSE-only (see the module docstring: this backs simulator_risk_monitor.py,
+    the live/paper auto-exit engine, which is NSE-only — crypto has no
+    equivalent live risk monitor yet). sim_user_subscriptions also now holds
+    crypto rows (product="crypto") alongside the NSE ones this always
+    resolved — explicitly scoped to product="simulator" (treating a missing
+    `product`, i.e. every pre-existing row, as "simulator" too) so this can't
+    start resolving a user's *crypto* plan here once they have one, just
+    because it happens to be the most recently-granted row.
     """
     subs_col = _mongo._db["sim_user_subscriptions"]
-    sub_doc = subs_col.find_one(_sim_user_or_filter(user_id), sort=[("_id", -1)]) if user_id is not None else None
+    product_filter = {"$or": [{"product": "simulator"}, {"product": {"$exists": False}}]}
+    sub_doc = subs_col.find_one(
+        {**_sim_user_or_filter(user_id), **product_filter}, sort=[("_id", -1)],
+    ) if user_id is not None else None
     is_active_sub = _sim_sub_effective_status(sub_doc) == SIM_SUB_STATUS_ACTIVE
     plan_ref = sub_doc["plan_id"] if (sub_doc and is_active_sub) else "free"
     return _sim_find_plan(plan_ref) or _sim_find_plan("free") or {}

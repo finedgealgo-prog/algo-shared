@@ -801,11 +801,19 @@ class _LiveQuoteHub:
 
                         # Regular-mode (the default plan/execution_mode): unconditional
                         # batch every 30s per session, not diff-based — a flat MTM is
-                        # still "fresh as of this batch".
+                        # still "fresh as of this batch". Only push last_normal_batch
+                        # forward once a batch actually went out. Right after connect,
+                        # broker_ticker_manager's ltp_map is usually still empty for
+                        # this session's tokens (subscribe just landed, no tick yet),
+                        # so _collect_mtm_updates comes back empty on the first tick or
+                        # two — if we stamped last_normal_batch anyway, the strategy's
+                        # real first MTM would then be stuck waiting a full extra 30s
+                        # for no reason, instead of going out on the very next tick
+                        # once a price actually shows up.
                         if now - session.last_normal_batch >= NORMAL_MTM_BATCH_SECONDS:
-                            session.last_normal_batch = now
                             normal_changes = self._collect_mtm_updates(session, "regular", force=True)
                             if normal_changes:
+                                session.last_normal_batch = now
                                 await session.websocket.send_text(json.dumps({
                                     "type": "mtm_update",
                                     "mode": "regular",

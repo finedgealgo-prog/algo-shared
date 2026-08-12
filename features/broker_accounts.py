@@ -43,6 +43,17 @@ def validate_broker_configuration_session(item: dict, db_handle) -> tuple[bool, 
     broker_doc_id = str(item.get("_id") or "").strip()
     broker_name = str(item.get("broker_name") or item.get("name") or "").strip().lower()
     user_id = str(item.get("user_id") or "").strip()
+
+    # Delta Exchange has no OAuth/session token at all (permanent api_key+api_secret,
+    # signed fresh per-request — see order_brokers/brokers/delta_exchange.py's module
+    # docstring) — the access_token-based check below would always report it logged
+    # out, since it never sets one. "Logged in" here just means both credentials are
+    # present, same semantics the old singleton kite_market_config-based
+    # /simulator/crypto/positions/broker-status endpoint used before this account moved
+    # into broker_configuration.
+    if "delta" in broker_name:
+        has_credentials = bool(str(item.get("api_key") or "").strip()) and bool(str(item.get("api_secret") or "").strip())
+        return has_credentials, False, "" if has_credentials else "API key/secret not configured."
     print(
         "[BROKER SESSION VALIDATE]",
         {

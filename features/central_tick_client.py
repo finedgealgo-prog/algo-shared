@@ -174,16 +174,9 @@ class CentralTickClient:
         new     = [t for t in str_ids if t not in self.subscribed_tokens]
         if not new:
             return
-        self.subscribed_tokens.update(new)
-        try:
-            requests.post(
-                f"{self._hub_http}/ticker/subscribe",
-                json={"tokens": new, "exchange": exchange},
-                timeout=5.0,
-            )
-            log.info("[CentralTick] subscribed %d tokens via hub", len(new))
-        except Exception as exc:
-            log.warning("[CentralTick] subscribe POST failed: %s", exc)
+        self._post_with_retry(
+            "/ticker/subscribe", new, exchange, self.subscribed_tokens, "subscribed",
+        )
 
     def register_option_token(self, token: str, label: str = "") -> None:
         normalized = str(token or "").strip()
@@ -204,16 +197,44 @@ class CentralTickClient:
         new     = [t for t in str_ids if t not in self.chain_subscribed_tokens]
         if not new:
             return
-        self.chain_subscribed_tokens.update(new)
-        try:
-            requests.post(
-                f"{self._hub_http}/ticker/warm-chain",
-                json={"tokens": new, "exchange": exchange},
-                timeout=5.0,
-            )
-            log.info("[CentralTick] warmed %d chain tokens via hub", len(new))
-        except Exception as exc:
-            log.warning("[CentralTick] warm-chain POST failed: %s", exc)
+        self._post_with_retry(
+            "/ticker/warm-chain", new, exchange, self.chain_subscribed_tokens, "warmed",
+        )
+
+    def _post_with_retry(
+        self, path: str, tokens: list[str], exchange: str, dedup_set: set, verb: str,
+        max_retries: int = 5, backoff_seconds: float = 2.0,
+    ) -> None:
+        """
+        Fire-and-forget POST with retry-with-backoff, run off-thread so callers
+        never block. Tokens are only added to dedup_set on confirmed success —
+        marking them "sent" before the POST actually lands would silently drop
+        the subscription forever on a transient failure, since a later call for
+        the same tokens would just filter them out as already-subscribed.
+        """
+        def _attempt(retry: int = 0) -> None:
+            try:
+                requests.post(
+                    f"{self._hub_http}{path}",
+                    json={"tokens": tokens, "exchange": exchange},
+                    timeout=5.0,
+                )
+                dedup_set.update(tokens)
+                log.info("[CentralTick] %s %d tokens via hub", verb, len(tokens))
+            except Exception as exc:
+                if retry < max_retries:
+                    log.warning(
+                        "[CentralTick] %s POST failed (retry %d/%d): %s",
+                        path, retry + 1, max_retries, exc,
+                    )
+                    threading.Timer(backoff_seconds, _attempt, args=(retry + 1,)).start()
+                else:
+                    log.error(
+                        "[CentralTick] %s POST failed permanently after %d retries: %s — %d tokens not subscribed",
+                        path, max_retries, exc, len(tokens),
+                    )
+
+        Thread(target=_attempt, daemon=True, name="central_tick_post_retry").start()
 
     # ── Internal WS loop ─────────────────────────────────────────────────────
 

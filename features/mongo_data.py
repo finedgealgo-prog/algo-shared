@@ -17,7 +17,7 @@ from pymongo import ASCENDING, DESCENDING
 MONGO_LIVE_DB_CONNECT = False  # True = VPS live DB | False = Local MongoDB
 
 _LIVE_MONGO_URI  = "mongodb://admin:finedgealgo0210@200.141.8.235:27017/?authSource=admin"
-_LOCAL_MONGO_URI = "mongodb://localhost:27017"
+_LOCAL_MONGO_URI = "mongodb://127.0.0.1:27017"
 
 MONGO_URI = _LIVE_MONGO_URI if MONGO_LIVE_DB_CONNECT else _LOCAL_MONGO_URI
 DB_NAME   = "stock_data"
@@ -284,6 +284,25 @@ class MongoData:
                 background=True,
                 name="uniq_portfolio_trigger_by_broker_underlying",
                 comment=self._comment("ensure_index", collection="simulator_portfolio_triggers", index="uniq_portfolio_trigger_by_broker_underlying"),
+            )
+            # Crypto paper-trade's own copies of the two indexes above — separate
+            # collections (crypto_simulator_triggers / crypto_simulator_portfolio_triggers)
+            # so crypto SL/Target + alert-config docs never collide with equity/index ones
+            # keyed by the same (broker_id, leg_id) / (broker_id, underlying) pairs. See
+            # algo.order/crypto_paper_trade_triggers.py.
+            self._db["crypto_simulator_triggers"].create_index(
+                [("broker_id", ASCENDING), ("leg_id", ASCENDING)],
+                unique=True,
+                background=True,
+                name="uniq_crypto_trigger_by_broker_leg",
+                comment=self._comment("ensure_index", collection="crypto_simulator_triggers", index="uniq_crypto_trigger_by_broker_leg"),
+            )
+            self._db["crypto_simulator_portfolio_triggers"].create_index(
+                [("broker_id", ASCENDING), ("underlying", ASCENDING)],
+                unique=True,
+                background=True,
+                name="uniq_crypto_portfolio_trigger_by_broker_underlying",
+                comment=self._comment("ensure_index", collection="crypto_simulator_portfolio_triggers", index="uniq_crypto_portfolio_trigger_by_broker_underlying"),
             )
             # Backtest data tables — compound indexes for fast range queries
             self._chain.create_index(
