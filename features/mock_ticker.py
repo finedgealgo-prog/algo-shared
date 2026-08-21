@@ -132,7 +132,7 @@ class MockTicker:
         """Add tokens to the active subscription — called from on_connect."""
         for tok in tokens:
             self._subscribed.add(str(tok).strip())
-        print(f"[MOCK TICKER] subscribed {len(tokens)} tokens | total={len(self._subscribed)}")
+        # print(f"[MOCK TICKER] subscribed {len(tokens)} tokens | total={len(self._subscribed)}")
 
     def set_mode(self, mode: str, tokens: list) -> None:
         """No-op — MockTicker always returns full data regardless of mode."""
@@ -170,7 +170,7 @@ class MockTicker:
                 db.close()
             except Exception:
                 pass
-            print("[MockTicker] feed thread exited")
+            # print("[MockTicker] feed thread exited")
 
     def _fetch_ticks(self, db: MongoData) -> list[dict]:
         now_ts = self._mock_time.strftime("%Y-%m-%dT%H:%M:%S")
@@ -380,12 +380,12 @@ class _MockTickerManager:
 
             all_tokens = spot_token_ids + option_tokens
 
-            print(
-                f"[MOCK TICKER] subscribing "
-                f"spot_tokens={len(spot_token_ids)} "
-                f"option_tokens={len(option_tokens)} "
-                f"total={len(all_tokens)}"
-            )
+            # print(
+                # f"[MOCK TICKER] subscribing "
+                # f"spot_tokens={len(spot_token_ids)} "
+                # f"option_tokens={len(option_tokens)} "
+                # f"total={len(all_tokens)}"
+            # )
 
             self.ltp_map      = {}
             self.spot_map     = {}
@@ -428,10 +428,10 @@ class _MockTickerManager:
                     underlying = ws._spot_token_map.get(token_str)
                     if underlying:
                         self.spot_map[underlying] = lp
-                        print(
-                            f"[MOCK SPOT] underlying={underlying} "
-                            f"spot_price={lp} timestamp={now_ts}"
-                        )
+                        # print(
+                            # f"[MOCK SPOT] underlying={underlying} "
+                            # f"spot_price={lp} timestamp={now_ts}"
+                        # )
 
                 self.tick_count += len(ticks)
                 current_ltp_map = dict(self.ltp_map)
@@ -494,11 +494,11 @@ class _MockTickerManager:
                             records = _load_running_trade_records(
                                 _db, trade_date, activation_mode=activation_mode
                             )
-                            print(
-                                f"[MOCK TICKER] timestamp={now_ts} "
-                                f"mode={activation_mode} "
-                                f"active_strategies={len(records)}"
-                            )
+                            # print(
+                                # f"[MOCK TICKER] timestamp={now_ts} "
+                                # f"mode={activation_mode} "
+                                # f"active_strategies={len(records)}"
+                            # )
                             if not records:
                                 continue
                             build_entry_spot_snapshots(_db, records, listen_time, now_ts)
@@ -528,11 +528,11 @@ class _MockTickerManager:
                 self.status = "running"
                 ws.subscribe(all_tokens)
                 ws.set_mode(ws.MODE_FULL, all_tokens)
-                print(
-                    f"[MOCK TICKER] connected and subscribed "
-                    f"total={len(all_tokens)} tokens | "
-                    f"mock_time={self._mock_time_str}"
-                )
+                # print(
+                    # f"[MOCK TICKER] connected and subscribed "
+                    # f"total={len(all_tokens)} tokens | "
+                    # f"mock_time={self._mock_time_str}"
+                # )
 
             def _on_close(ws, code, reason):
                 logger.info("MockTicker closed: %s %s", code, reason)
@@ -596,7 +596,7 @@ class _MockTickerManager:
                 self._mock_time_str = self.mock_current_time
             self._save_state()
 
-            print("[MOCK TICKER] stopped")
+            # print("[MOCK TICKER] stopped")
             return {"ok": True, "message": "Mock ticker stopped"}
 
     def restart(self, db) -> dict:

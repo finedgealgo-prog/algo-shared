@@ -141,7 +141,7 @@ def _subscribe_option_token(token: str, symbol: str = '') -> None:
         ticker_manager._ticker.subscribe([subscribe_token])
         ticker_manager._ticker.set_mode(ticker_manager._ticker.MODE_LTP, [subscribe_token])
         ticker_manager.register_option_token(normalized_token, symbol)
-        print(f'[FF OPTION SUBSCRIBE] token={normalized_token}')
+        # print(f'[FF OPTION SUBSCRIBE] token={normalized_token}')
     except Exception:
         return
 
@@ -212,10 +212,10 @@ def sync_fast_forward_open_position_subscriptions(trade_date: str = '') -> int:
                                 {'_id': row['_id']},
                                 {'$set': {'token': kite_tok, 'symbol': new_sym}},
                             )
-                            print(
-                                f'[FF TOKEN PATCH] leg_id={row.get("leg_id")} '
-                                f'chain={token} → kite={kite_tok} sym={new_sym}'
-                            )
+                            # print(
+                                # f'[FF TOKEN PATCH] leg_id={row.get("leg_id")} '
+                                # f'chain={token} → kite={kite_tok} sym={new_sym}'
+                            # )
                             token = kite_tok
                             symbol = new_sym
                             tid = str(row.get('trade_id') or '').strip()
@@ -252,16 +252,16 @@ def sync_fast_forward_open_position_subscriptions(trade_date: str = '') -> int:
             msymbol = str(mrow.get('symbol') or '').strip()
             _subscribe_option_token(mtoken, msymbol)
             momentum_subscribed += 1
-            print(
-                f'[FF MOMENTUM PENDING SUBSCRIBE] '
-                f'leg_id={str(mrow.get("leg_id") or "-")} '
-                f'token={mtoken}'
-            )
+            # print(
+                # f'[FF MOMENTUM PENDING SUBSCRIBE] '
+                # f'leg_id={str(mrow.get("leg_id") or "-")} '
+                # f'token={mtoken}'
+            # )
 
-        print(
-            f'[FF OPEN POSITION SUBSCRIBE] trade_date={normalized_trade_date or "-"} '
-            f'trades={len(trade_ids)} subscribed_tokens={subscribed} momentum_tokens={momentum_subscribed}'
-        )
+        # print(
+            # f'[FF OPEN POSITION SUBSCRIBE] trade_date={normalized_trade_date or "-"} '
+            # f'trades={len(trade_ids)} subscribed_tokens={subscribed} momentum_tokens={momentum_subscribed}'
+        # )
         return subscribed + momentum_subscribed
     except Exception:
         return 0
@@ -379,32 +379,32 @@ def resolve_fast_forward_pending_entry_snapshot(
 
 
     spot_source = 'quote_api' if should_use_fast_forward_quote(trade) else 'socket'
-    print(
-        '[FF SPOT SNAPSHOT] '
-        f'mode={trade.get("activation_mode") or "fast-forward"} '
-        f'ticker={underlying} '
-        f'quote_enabled={should_use_fast_forward_quote(trade)} '
-        f'source={spot_source} '
-        f'instrument={quote_instrument or "SOCKET"} '
-        f'spot_price={spot_price} '
-        f'atm_price={atm_price}'
-    )
-    print(
-        '[FF ENTRY SNAPSHOT] '
-        f'trade={str(trade.get("_id") or "")} '
-        f'leg={str(leg_cfg.get("id") or "")} '
-        f'underlying={underlying} '
-        f'spot_price={spot_price} '
-        f'atm_price={atm_price} '
-        f'strike={strike if strike not in (None, "") else "NOT_FOUND"} '
-        f'option={option_type or "-"} '
-        f'expiry={expiry or "NOT_FOUND"} '
-        f'token={token or "NOT_FOUND"} '
-        f'symbol={symbol or "-"} '
-        f'ltp={ltp} '
-        f'ltp_source={ltp_source} '
-        f'entry_kind={entry_kind}'
-    )
+    # print(
+        # '[FF SPOT SNAPSHOT] '
+        # f'mode={trade.get("activation_mode") or "fast-forward"} '
+        # f'ticker={underlying} '
+        # f'quote_enabled={should_use_fast_forward_quote(trade)} '
+        # f'source={spot_source} '
+        # f'instrument={quote_instrument or "SOCKET"} '
+        # f'spot_price={spot_price} '
+        # f'atm_price={atm_price}'
+    # )
+    # print(
+        # '[FF ENTRY SNAPSHOT] '
+        # f'trade={str(trade.get("_id") or "")} '
+        # f'leg={str(leg_cfg.get("id") or "")} '
+        # f'underlying={underlying} '
+        # f'spot_price={spot_price} '
+        # f'atm_price={atm_price} '
+        # f'strike={strike if strike not in (None, "") else "NOT_FOUND"} '
+        # f'option={option_type or "-"} '
+        # f'expiry={expiry or "NOT_FOUND"} '
+        # f'token={token or "NOT_FOUND"} '
+        # f'symbol={symbol or "-"} '
+        # f'ltp={ltp} '
+        # f'ltp_source={ltp_source} '
+        # f'entry_kind={entry_kind}'
+    # )
     return {
         'spot_at_queue': spot_price,
         'live_spot_price': spot_price,

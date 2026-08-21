@@ -43,7 +43,7 @@ Usage
         SpanPosition("NIFTY", "PE", "29MAY2025", 23500.0, "BUY",  1, 25, ltp= 50.0, spot=24500.0),
     ]
     result = calculate_margin(positions)
-    print(f"Total: ₹{result.total_margin:,.0f}  SPAN: ₹{result.span_margin:,.0f}")
+    # print(f"Total: ₹{result.total_margin:,.0f}  SPAN: ₹{result.span_margin:,.0f}")
 """
 
 from __future__ import annotations

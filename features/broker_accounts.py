@@ -54,22 +54,22 @@ def validate_broker_configuration_session(item: dict, db_handle) -> tuple[bool, 
     if "delta" in broker_name:
         has_credentials = bool(str(item.get("api_key") or "").strip()) and bool(str(item.get("api_secret") or "").strip())
         return has_credentials, False, "" if has_credentials else "API key/secret not configured."
-    print(
-        "[BROKER SESSION VALIDATE]",
-        {
-            "broker_doc_id": broker_doc_id,
-            "broker_name": broker_name,
-            "user_id": user_id,
-            "has_access_token": bool(access_token),
-        },
-        flush=True,
-    )
+    # print(
+        # "[BROKER SESSION VALIDATE]",
+        # {
+            # "broker_doc_id": broker_doc_id,
+            # "broker_name": broker_name,
+            # "user_id": user_id,
+            # "has_access_token": bool(access_token),
+        # },
+        # flush=True,
+    # )
     if not access_token:
-        print(
-            "[BROKER SESSION VALIDATE] missing access_token",
-            {"broker_doc_id": broker_doc_id, "broker_name": broker_name},
-            flush=True,
-        )
+        # print(
+            # "[BROKER SESSION VALIDATE] missing access_token",
+            # {"broker_doc_id": broker_doc_id, "broker_name": broker_name},
+            # flush=True,
+        # )
         return False, False, ""
 
     try:
@@ -78,35 +78,35 @@ def validate_broker_configuration_session(item: dict, db_handle) -> tuple[bool, 
 
             api_key = str(item.get("api_key") or "").strip()
             if not api_key:
-                print(
-                    "[BROKER SESSION VALIDATE] missing api_key",
-                    {"broker_doc_id": broker_doc_id, "broker_name": broker_name},
-                    flush=True,
-                )
+                # print(
+                    # "[BROKER SESSION VALIDATE] missing api_key",
+                    # {"broker_doc_id": broker_doc_id, "broker_name": broker_name},
+                    # flush=True,
+                # )
                 raise ValueError("Kite api_key missing in broker configuration")
-            print(
-                "[BROKER SESSION VALIDATE] calling kite.profile()",
-                {
-                    "broker_doc_id": broker_doc_id,
-                    "broker_name": broker_name,
-                    "user_id": user_id,
-                    "api_key": api_key,
-                },
-                flush=True,
-            )
+            # print(
+                # "[BROKER SESSION VALIDATE] calling kite.profile()",
+                # {
+                    # "broker_doc_id": broker_doc_id,
+                    # "broker_name": broker_name,
+                    # "user_id": user_id,
+                    # "api_key": api_key,
+                # },
+                # flush=True,
+            # )
             kite = KiteConnect(api_key=api_key)
             kite.set_access_token(access_token)
             profile_response = kite.profile()
-            print(
-                "[KITE PROFILE DEBUG]",
-                {
-                    "broker_doc_id": broker_doc_id,
-                    "broker_name": broker_name,
-                    "user_id": user_id,
-                    "profile_response": profile_response,
-                },
-                flush=True,
-            )
+            # print(
+                # "[KITE PROFILE DEBUG]",
+                # {
+                    # "broker_doc_id": broker_doc_id,
+                    # "broker_name": broker_name,
+                    # "user_id": user_id,
+                    # "profile_response": profile_response,
+                # },
+                # flush=True,
+            # )
             return True, False, ""
 
         if "flattrade" in broker_name:
@@ -119,16 +119,16 @@ def validate_broker_configuration_session(item: dict, db_handle) -> tuple[bool, 
 
         return True, False, ""
     except Exception as exc:
-        print(
-            "[BROKER SESSION VALIDATE ERROR]",
-            {
-                "broker_doc_id": broker_doc_id,
-                "broker_name": broker_name,
-                "user_id": user_id,
-                "error": str(exc),
-            },
-            flush=True,
-        )
+        # print(
+            # "[BROKER SESSION VALIDATE ERROR]",
+            # {
+                # "broker_doc_id": broker_doc_id,
+                # "broker_name": broker_name,
+                # "user_id": user_id,
+                # "error": str(exc),
+            # },
+            # flush=True,
+        # )
         return False, True, str(exc)
 
 

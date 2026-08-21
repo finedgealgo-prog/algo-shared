@@ -247,7 +247,15 @@ def validate(source_month_dir: Path, output_dir: Path) -> dict:
         "strike_range_match": (src_stats["strike_min"], src_stats["strike_max"]) == (out_stats["strike_min"], out_stats["strike_max"]),
         "ce_row_count_match": src_ce == out_ce,
         "pe_row_count_match": src_pe == out_pe,
-        "close_checksum_match": abs(src_stats["close_sum"] - out_stats["close_sum"]) < 1e-6,
+        # Relative tolerance: a fixed 1e-6 absolute bound only works while close_sum stays in
+        # NIFTY's ~1e9 range. BTC's option premiums are priced ~100-1000x higher, pushing
+        # close_sum past 1e10 where float64 summation-order non-associativity alone (same
+        # values, different add order after the sort) exceeds 1e-6 absolute — confirmed by
+        # diffing raw-scan-order vs post-normalize-order sums on real BTC data: ~1.9e-6 absolute
+        # but ~2e-16 relative (machine epsilon), with every other check (row/expiry/strike/
+        # CE-PE/null counts, ranges) matching exactly. 1e-9 relative is far tighter than that
+        # noise floor while still catching a real mismatch (e.g. a dropped/corrupted row).
+        "close_checksum_match": abs(src_stats["close_sum"] - out_stats["close_sum"]) < max(1e-6, abs(src_stats["close_sum"]) * 1e-9),
         "null_counts_match": (
             src_stats["null_close"] == out_stats["null_close"]
             and src_stats["null_delta"] == out_stats["null_delta"]

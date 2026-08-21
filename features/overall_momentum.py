@@ -77,49 +77,50 @@ def overall_momentum(m_type: MomentumType, value: float) -> dict:
 if __name__ == "__main__":
     import json
 
-    print("=" * 60)
-    print("Overall Momentum Feature Demo")
-    print("=" * 60)
+    # print("=" * 60)
+    # print("Overall Momentum Feature Demo")
+    # print("=" * 60)
 
-    print("\nDisabled (default when not set):")
-    print(json.dumps(DISABLED_MOMENTUM, indent=2))
+    # print("\nDisabled (default when not set):")
+    # print(json.dumps(DISABLED_MOMENTUM, indent=2))
 
-    print("\n1. Percentage Down — 8%")
-    print("   Entry only when combined premium falls by 8%")
+    # print("\n1. Percentage Down — 8%")
+    # print("   Entry only when combined premium falls by 8%")
     result = overall_momentum(MomentumType.PERCENTAGE_DOWN, 8)
-    print(json.dumps(result, indent=2))
+    # print(json.dumps(result, indent=2))
 
-    print("\n2. Percentage Up — 5%")
-    print("   Entry only when combined premium rises by 5%")
+    # print("\n2. Percentage Up — 5%")
+    # print("   Entry only when combined premium rises by 5%")
     result = overall_momentum(MomentumType.PERCENTAGE_UP, 5)
-    print(json.dumps(result, indent=2))
+    # print(json.dumps(result, indent=2))
 
-    print("\n3. Points Down — 15 pts")
-    print("   Entry only when combined premium falls by 15 points")
+    # print("\n3. Points Down — 15 pts")
+    # print("   Entry only when combined premium falls by 15 points")
     result = overall_momentum(MomentumType.POINTS_DOWN, 15)
-    print(json.dumps(result, indent=2))
+    # print(json.dumps(result, indent=2))
 
-    print("\n4. Points Up — 10 pts")
-    print("   Entry only when combined premium rises by 10 points")
+    # print("\n4. Points Up — 10 pts")
+    # print("   Entry only when combined premium rises by 10 points")
     result = overall_momentum(MomentumType.POINTS_UP, 10)
-    print(json.dumps(result, indent=2))
+    # print(json.dumps(result, indent=2))
 
-    print("\n" + "=" * 60)
-    print("Iron Condor Example (from docs):")
-    print("=" * 60)
-    print("""
-  Strategy: 4-leg Iron Condor
-    Sell CE  ₹55  Sell PE  ₹55
-    Buy  CE  ₹30  Buy  PE  ₹35
-    Combined premium = 55 + 55 - 30 - 35 = ₹45
+    # print("\n" + "=" * 60)
+    # print("Iron Condor Example (from docs):")
+    # print("=" * 60)
+    # print("""
+  # Strategy: 4-leg Iron Condor
+    # Sell CE  ₹55  Sell PE  ₹55
+    # Buy  CE  ₹30  Buy  PE  ₹35
+    # Combined premium = 55 + 55 - 30 - 35 = ₹45
 
-  Setting: overall_momentum(MomentumType.POINTS_UP, 10)
-  → Entry triggers when premium reaches ₹55 (₹45 + ₹10)
-""")
-    print("Config:", json.dumps(overall_momentum(MomentumType.POINTS_UP, 10), indent=2))
+  # Setting: overall_momentum(MomentumType.POINTS_UP, 10)
+  # → Entry triggers when premium reaches ₹55 (₹45 + ₹10)
+# """)
+    # print("Config:", json.dumps(overall_momentum(MomentumType.POINTS_UP, 10), indent=2))
 
-    print("\n" + "=" * 60)
-    print("All MomentumType options:")
-    print("=" * 60)
+    # print("\n" + "=" * 60)
+    # print("All MomentumType options:")
+    # print("=" * 60)
     for m in MomentumType:
-        print(f"  MomentumType.{m.name:<20} → \"{m.value}\"")
+        pass
+        # print(f"  MomentumType.{m.name:<20} → \"{m.value}\"")

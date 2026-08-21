@@ -147,7 +147,7 @@ if __name__ == "__main__":
     load_dotenv(pathlib.Path(__file__).resolve().parent / ".env")
     logging.basicConfig(level=logging.INFO)
     result = refresh_dhan_token_via_totp()
-    print(result)
+    # print(result)
     import time
     time.sleep(3)  # let the Telegram notify's daemon thread finish before the process exits
     raise SystemExit(0 if result.get("ok") else 1)

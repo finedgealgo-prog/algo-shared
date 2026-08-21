@@ -134,10 +134,10 @@ class _LiveFastMonitorSupervisor:
             db_change_watcher.start(trade_date=normalized_trade_date)
         except Exception as _dw_exc:
             log.warning('[LIVE+FF MONITOR] db_change_watcher start error: %s', _dw_exc)
-        print(
-            f'[LIVE+FF MONITOR] started '
-            f'trade_date={self.trade_date}'
-        )
+        # print(
+            # f'[LIVE+FF MONITOR] started '
+            # f'trade_date={self.trade_date}'
+        # )
 
     def stop(self) -> None:
         was_running = self._running
@@ -152,8 +152,9 @@ class _LiveFastMonitorSupervisor:
         except Exception:
             pass
         if was_running:
-            print('[LIVE+FF MONITOR] stopped')
+            # print('[LIVE+FF MONITOR] stopped')
 
+            pass
     def get_status(self) -> dict[str, Any]:
         snapshot = runtime_mode_registry.snapshot()
         return {
@@ -187,7 +188,7 @@ class _LiveFastMonitorSupervisor:
                 if not self._running:
                     break
                 backoff = min(5.0 * consecutive_failures, 30.0)
-                print(f'[LIVE+FF MONITOR] restarting in {backoff:.0f}s after crash')
+                # print(f'[LIVE+FF MONITOR] restarting in {backoff:.0f}s after crash')
                 await asyncio.sleep(backoff)
                 continue
             # _run_once() only returns normally once self._running is False
@@ -241,22 +242,23 @@ class _LiveFastMonitorSupervisor:
                         synced = sync_live_open_position_subscriptions(self.trade_date)
                         if synced:
                             if SHOW_MONITOR_LOGS:
-                                print(
-                                    '[LIVE+FF TOKEN SYNC] '
-                                    f'trade_date={self.trade_date} '
-                                    f'synced={synced}'
-                                )
+                                # print(
+                                    # '[LIVE+FF TOKEN SYNC] '
+                                    # f'trade_date={self.trade_date} '
+                                    # f'synced={synced}'
+                                # )
+                                pass
                 except Exception as exc:
                     log.warning('[LIVE+FF TOKEN SYNC] error: %s', exc)
                 if SHOW_MONITOR_LOGS:
                     try:
-                        print(
-                            '[LIVE+FF MONITOR] '
-                            f'trade_date={self.trade_date} '
-                            f'live={len(records_by_mode.get("live") or [])} '
-                            f'fast_forward={len(records_by_mode.get("fast-forward") or [])} '
-                            f'ticker_tick_count={ticker_tick_count}'
-                        )
+                        # print(
+                            # '[LIVE+FF MONITOR] '
+                            # f'trade_date={self.trade_date} '
+                            # f'live={len(records_by_mode.get("live") or [])} '
+                            # f'fast_forward={len(records_by_mode.get("fast-forward") or [])} '
+                            # f'ticker_tick_count={ticker_tick_count}'
+                        # )
                         for activation_mode in SUPPORTED_MODES:
                             for record in (records_by_mode.get(activation_mode) or []):
                                 _raw_et = str(record.get('entry_time') or '').strip()
@@ -271,16 +273,16 @@ class _LiveFastMonitorSupervisor:
                                     _entry_status = f'ready_to_enter — entry_at={_et_hhmm} now={current_hhmm}'
                                 else:
                                     _entry_status = 'no_entry_time'
-                                print(
-                                    '[LIVE+FF CHECK] '
-                                    f'mode={activation_mode} '
-                                    f'group={str(record.get("group_name") or "-")} '
-                                    f'strategy={str(record.get("name") or "-")} '
-                                    f'entry_time={_et_hhmm or "--:--"} '
-                                    f'current_time={current_hhmm or "--:--"} '
-                                    f'legs={_open}/{_total} '
-                                    f'status={_entry_status}'
-                                )
+                                # print(
+                                    # '[LIVE+FF CHECK] '
+                                    # f'mode={activation_mode} '
+                                    # f'group={str(record.get("group_name") or "-")} '
+                                    # f'strategy={str(record.get("name") or "-")} '
+                                    # f'entry_time={_et_hhmm or "--:--"} '
+                                    # f'current_time={current_hhmm or "--:--"} '
+                                    # f'legs={_open}/{_total} '
+                                    # f'status={_entry_status}'
+                                # )
                     except Exception as exc:
                         log.debug('[LIVE+FF MONITOR] debug print error: %s', exc)
                 try:
@@ -291,13 +293,14 @@ class _LiveFastMonitorSupervisor:
                         from features.live_tick_dispatcher import _run_entries_for_mode
 
                         if SHOW_MONITOR_LOGS:
-                            print(
-                                '[LIVE AUTO CYCLE] '
-                                f'trade_date={self.trade_date} '
-                                f'timestamp={now_ts} '
-                                f'ticker_tick_count={ticker_tick_count} '
-                                f'records={len(live_records)}'
-                            )
+                            # print(
+                                # '[LIVE AUTO CYCLE] '
+                                # f'trade_date={self.trade_date} '
+                                # f'timestamp={now_ts} '
+                                # f'ticker_tick_count={ticker_tick_count} '
+                                # f'records={len(live_records)}'
+                            # )
+                            pass
                         _run_entries_for_mode(
                             db,
                             self.trade_date,
@@ -351,12 +354,12 @@ class _LiveFastMonitorSupervisor:
                             if _now_monotonic - _last_run < FORWARD_TEST_QUOTE_CYCLE_INTERVAL_SECONDS:
                                 continue
                             self._quote_cycle_last_run_monotonic[_ff_mode] = _now_monotonic
-                            print(
-                                f'[FORWARD-TEST {int(FORWARD_TEST_QUOTE_CYCLE_INTERVAL_SECONDS)}s CHECK] '
-                                f'heartbeat SL/target/lazy-leg/entry check running '
-                                f'trade_date={self.trade_date} now_ts={now_ts} '
-                                f'records={len(ff_mode_records)}'
-                            )
+                            # print(
+                                # f'[FORWARD-TEST {int(FORWARD_TEST_QUOTE_CYCLE_INTERVAL_SECONDS)}s CHECK] '
+                                # f'heartbeat SL/target/lazy-leg/entry check running '
+                                # f'trade_date={self.trade_date} now_ts={now_ts} '
+                                # f'records={len(ff_mode_records)}'
+                            # )
                         has_quote_trades = _has_fast_forward_quote_trades(db, self.trade_date, _ff_mode)
                         if (
                             has_quote_trades
@@ -366,18 +369,19 @@ class _LiveFastMonitorSupervisor:
                             from features.broker_gateway import broker_ticker_manager as ticker_manager  # type: ignore
 
                             if SHOW_MONITOR_LOGS:
-                                print(
-                                    '[FAST-FORWARD QUOTE CYCLE] '
-                                    f'mode={_ff_mode} '
-                                    f'trade_date={self.trade_date} '
-                                    f'timestamp={now_ts} '
-                                    f'ticker_tick_count={ticker_tick_count} '
-                                    f'quote_trades={has_quote_trades} '
-                                    f'records={len(ff_mode_records)} '
-                                    f'ticker_status={ticker_manager.status} '
-                                    f'spot_keys={list((ticker_manager.spot_map or {}).keys())[:10]} '
-                                    f'ltp_count={len(ticker_manager.ltp_map or {})}'
-                                )
+                                # print(
+                                    # '[FAST-FORWARD QUOTE CYCLE] '
+                                    # f'mode={_ff_mode} '
+                                    # f'trade_date={self.trade_date} '
+                                    # f'timestamp={now_ts} '
+                                    # f'ticker_tick_count={ticker_tick_count} '
+                                    # f'quote_trades={has_quote_trades} '
+                                    # f'records={len(ff_mode_records)} '
+                                    # f'ticker_status={ticker_manager.status} '
+                                    # f'spot_keys={list((ticker_manager.spot_map or {}).keys())[:10]} '
+                                    # f'ltp_count={len(ticker_manager.ltp_map or {})}'
+                                # )
+                                pass
                             _run_entries_for_mode(
                                 db,
                                 self.trade_date,
@@ -457,13 +461,14 @@ class _LiveFastMonitorSupervisor:
                         )
                         await _broadcast_user_channel_message(_uid, 'update', _user_payload)
                         if SHOW_MONITOR_LOGS:
-                            print(
-                                f'[FF LTP EMIT]  {now_ts}'
-                                f'  |  user: {_uid}'
-                                f'  |  spot: {_spot_parts}'
-                                f'  |  option tokens: {len(_user_option_ltp)}'
-                                f'  |  vix: {_vix_ltp:.2f}' if _vix_ltp > 0 else ''
-                            )
+                            # print(
+                                # f'[FF LTP EMIT]  {now_ts}'
+                                # f'  |  user: {_uid}'
+                                # f'  |  spot: {_spot_parts}'
+                                # f'  |  option tokens: {len(_user_option_ltp)}'
+                                # f'  |  vix: {_vix_ltp:.2f}' if _vix_ltp > 0 else ''
+                            # )
+                            pass
                 except Exception as _ltp_exc:
                     log.debug('[FF LTP EMIT] error: %s', _ltp_exc)
 
@@ -478,7 +483,7 @@ class _LiveFastMonitorSupervisor:
                 pass
             if not self._running:
                 runtime_mode_registry.disable()
-            print('[LIVE+FF MONITOR] exited')
+            # print('[LIVE+FF MONITOR] exited')
 
 
 live_fast_monitor_supervisor = _LiveFastMonitorSupervisor()

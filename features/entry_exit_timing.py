@@ -161,4 +161,4 @@ class Presets:
 
 if __name__ == "__main__":
     session = intraday_session(entry=(9, 35), exit_=(15, 15))
-    print(json.dumps(session.as_strategy_fragment, indent=2))
+    # print(json.dumps(session.as_strategy_fragment, indent=2))

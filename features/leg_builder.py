@@ -292,4 +292,4 @@ if __name__ == "__main__":
         leg_reentry_sl=reentry(ReentryType.IMMEDIATE, count=2),
         leg_reentry_tp=reentry(ReentryType.NEXT_LEG, next_leg_ref="lazy1"),
     )
-    print(json.dumps(leg, indent=2))
+    # print(json.dumps(leg, indent=2))

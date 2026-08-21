@@ -421,11 +421,11 @@ def record_entry_with_orders(
         entry_order_id = _build_order_id(trade_id, leg_id, 'entry')
         entry_doc = _build_entry_doc(trade_id, leg_id, strategy_name, fields, entry_order_id, now, activation_mode)
         col.insert_one(entry_doc)
-        print(
-            f'[SIM ORDER ENTRY] trade={trade_id} leg={leg_id} '
-            f'strike={fields["strike"]} option={fields["option_type"]} '
-            f'price={entry_price} order_id={entry_order_id}'
-        )
+        # print(
+            # f'[SIM ORDER ENTRY] trade={trade_id} leg={leg_id} '
+            # f'strike={fields["strike"]} option={fields["option_type"]} '
+            # f'price={entry_price} order_id={entry_order_id}'
+        # )
 
         # ── SL order ──────────────────────────────────────────────────────────
         sl_config = leg_cfg.get('LegStopLoss') or {}
@@ -439,7 +439,7 @@ def record_entry_with_orders(
                 sl_price, entry_order_id, sl_order_id, now, activation_mode,
             )
             col.insert_one(sl_doc)
-            print(f'[SIM ORDER SL] trade={trade_id} leg={leg_id} sl_price={sl_price} order_id={sl_order_id}')
+            # print(f'[SIM ORDER SL] trade={trade_id} leg={leg_id} sl_price={sl_price} order_id={sl_order_id}')
 
         # ── Target order ──────────────────────────────────────────────────────
         tp_config = leg_cfg.get('LegTarget') or {}
@@ -451,7 +451,7 @@ def record_entry_with_orders(
                 tp_price, entry_order_id, tp_order_id, now, activation_mode,
             )
             col.insert_one(tp_doc)
-            print(f'[SIM ORDER TARGET] trade={trade_id} leg={leg_id} tp_price={tp_price} order_id={tp_order_id}')
+            # print(f'[SIM ORDER TARGET] trade={trade_id} leg={leg_id} tp_price={tp_price} order_id={tp_order_id}')
 
         return entry_order_id
 
@@ -511,10 +511,11 @@ def update_trail_sl_order(
             },
         )
         if result.modified_count:
-            print(
-                f'[SIM ORDER TRAIL SL] trade={trade_id} leg={leg_id} '
-                f'new_sl={new_sl_price} ltp={current_price}'
-            )
+            # print(
+                # f'[SIM ORDER TRAIL SL] trade={trade_id} leg={leg_id} '
+                # f'new_sl={new_sl_price} ltp={current_price}'
+            # )
+            pass
         return bool(result.modified_count)
     except Exception as exc:
         log.warning('[SIM ORDER] update_trail_sl_order error trade=%s leg=%s: %s', trade_id, leg_id, exc)

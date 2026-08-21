@@ -941,27 +941,28 @@ def _print_position_refresh_status(
     ]
     if count is not None:
         parts.append(f'count={int(count)}')
-    print('[POSITION REFRESH STATUS] ' + ' '.join(parts))
+    # print('[POSITION REFRESH STATUS] ' + ' '.join(parts))
 
 
 def _print_open_position_groups(open_positions: list[dict] | None, *, trade_date: str = '') -> None:
     positions = [item for item in (open_positions or []) if isinstance(item, dict)]
     if not positions:
-        print(
-            '[OPEN POSITION STATUS] '
-            f"trade_date={str(trade_date or '').strip() or '-'} "
-            'count=0'
-        )
+        # print(
+            # '[OPEN POSITION STATUS] '
+            # f"trade_date={str(trade_date or '').strip() or '-'} "
+            # 'count=0'
+        # )
         return
     for item in positions:
-        print(
-            '[OPEN POSITION STATUS] '
-            f"trade_date={str(trade_date or '').strip() or '-'} "
-            f"group_name={str(item.get('group_name') or '').strip() or '-'} "
-            f"strategy_name={str(item.get('strategy_name') or '').strip() or '-'}"
-        )
+        # print(
+            # '[OPEN POSITION STATUS] '
+            # f"trade_date={str(trade_date or '').strip() or '-'} "
+            # f"group_name={str(item.get('group_name') or '').strip() or '-'} "
+            # f"strategy_name={str(item.get('strategy_name') or '').strip() or '-'}"
+        # )
 
 
+        pass
 def _print_running_trade_record_groups(
     records: list[dict] | None,
     *,
@@ -971,12 +972,12 @@ def _print_running_trade_record_groups(
 ) -> None:
     matched_records = [item for item in (records or []) if isinstance(item, dict)]
     if not matched_records:
-        print(
-            '[RUNNING TRADE STATUS] '
-            f"trade_date={str(trade_date or '').strip() or '-'} "
-            f"activation_mode={str(activation_mode or '').strip() or '-'} "
-            'count=0'
-        )
+        # print(
+            # '[RUNNING TRADE STATUS] '
+            # f"trade_date={str(trade_date or '').strip() or '-'} "
+            # f"activation_mode={str(activation_mode or '').strip() or '-'} "
+            # 'count=0'
+        # )
         return
     listen_hhmm = str(listen_time or '').strip()[:5]
     for item in matched_records:
@@ -1003,15 +1004,15 @@ def _print_running_trade_record_groups(
             status_suffix = f' status={entry_status}'
         else:
             status_suffix = ''
-        print(
-            '[RUNNING TRADE STATUS] '
-            f"trade_date={str(trade_date or '').strip() or '-'} "
-            f"activation_mode={str(activation_mode or '').strip() or '-'} "
-            f"group_name={str(((item.get('portfolio') or {}).get('group_name') or item.get('group_name') or '')).strip() or '-'} "
-            f"strategy_name={str(item.get('name') or item.get('strategy_name') or '').strip() or '-'} "
-            f"entry_time={entry_time_hhmm or '-'}"
-            f"{status_suffix}"
-        )
+        # print(
+            # '[RUNNING TRADE STATUS] '
+            # f"trade_date={str(trade_date or '').strip() or '-'} "
+            # f"activation_mode={str(activation_mode or '').strip() or '-'} "
+            # f"group_name={str(((item.get('portfolio') or {}).get('group_name') or item.get('group_name') or '')).strip() or '-'} "
+            # f"strategy_name={str(item.get('name') or item.get('strategy_name') or '').strip() or '-'} "
+            # f"entry_time={entry_time_hhmm or '-'}"
+            # f"{status_suffix}"
+        # )
 
 
 def _print_trade_query_debug(
@@ -1020,14 +1021,15 @@ def _print_trade_query_debug(
     trade_date: str = '',
     activation_mode: str = '',
 ) -> None:
-    print(
-        '[RUNNING TRADE QUERY] '
-        f"trade_date={str(trade_date or '').strip() or '-'} "
-        f"activation_mode={str(activation_mode or '').strip() or '-'} "
-        f"query={json.dumps(query or {}, default=str, sort_keys=True)}"
-    )
+    # print(
+        # '[RUNNING TRADE QUERY] '
+        # f"trade_date={str(trade_date or '').strip() or '-'} "
+        # f"activation_mode={str(activation_mode or '').strip() or '-'} "
+        # f"query={json.dumps(query or {}, default=str, sort_keys=True)}"
+    # )
 
 
+    pass
 def _print_open_strategy_fetch_flow(
     stage: str,
     *,
@@ -1042,7 +1044,7 @@ def _print_open_strategy_fetch_flow(
     ]
     if count is not None:
         parts.append(f'count={int(count)}')
-    print('[OPEN STRATEGY FLOW] ' + ' '.join(parts))
+    # print('[OPEN STRATEGY FLOW] ' + ' '.join(parts))
 
 
 def _print_first_open_strategy_payload(
@@ -1053,19 +1055,19 @@ def _print_first_open_strategy_payload(
 ) -> None:
     matched_records = [item for item in (records or []) if isinstance(item, dict)]
     if not matched_records:
-        print(
-            '[FIRST OPEN STRATEGY PAYLOAD] '
-            f"trade_date={str(trade_date or '').strip() or '-'} "
-            f"activation_mode={str(activation_mode or '').strip() or '-'} "
-            'payload=null'
-        )
+        # print(
+            # '[FIRST OPEN STRATEGY PAYLOAD] '
+            # f"trade_date={str(trade_date or '').strip() or '-'} "
+            # f"activation_mode={str(activation_mode or '').strip() or '-'} "
+            # 'payload=null'
+        # )
         return
-    print(
-        '[FIRST OPEN STRATEGY PAYLOAD] '
-        f"trade_date={str(trade_date or '').strip() or '-'} "
-        f"activation_mode={str(activation_mode or '').strip() or '-'} "
-        f"payload={json.dumps(matched_records[0], default=str)}"
-    )
+    # print(
+        # '[FIRST OPEN STRATEGY PAYLOAD] '
+        # f"trade_date={str(trade_date or '').strip() or '-'} "
+        # f"activation_mode={str(activation_mode or '').strip() or '-'} "
+        # f"payload={json.dumps(matched_records[0], default=str)}"
+    # )
 
 
 def _normalize_expiry_datetime(expiry_value: Any) -> str | None:
@@ -1079,9 +1081,10 @@ def _normalize_expiry_datetime(expiry_value: Any) -> str | None:
 
 def _backtest_debug_log(message: str) -> None:
     if ENABLE_BACKTEST_DEBUG_LOGS:
-        print(message)
+        # print(message)
 
 
+        pass
 def _slow_backtest_log(stage: str, elapsed_ms: float, **context: Any) -> None:
     if elapsed_ms < SLOW_BACKTEST_WARN_MS:
         return
@@ -1320,10 +1323,10 @@ def _dispatch_live_exit_order_sync(
                 keep_reason=exit_reason,
                 cancel_reason=f'exit_dispatch_keep_existing:{exit_reason}',
             )
-            print(
-                f'[LIVE EXIT ORDER SKIP] trade={trade_id} leg={leg_id} '
-                f'reason={exit_reason} existing_protection_order=open'
-            )
+            # print(
+                # f'[LIVE EXIT ORDER SKIP] trade={trade_id} leg={leg_id} '
+                # f'reason={exit_reason} existing_protection_order=open'
+            # )
             return
 
         cancel_open_exit_orders_for_leg(
@@ -1667,7 +1670,7 @@ def update_leg_sl_in_db(db: MongoData, trade_id: str, leg_index: int,
     if leg_id:
         try:
             _sl_set = {'current_sl_price': new_sl, 'display_sl_value': new_sl, 'last_saw_price': last_price}
-            print(f'[HIST_UPDATE][SL_SYNC] trade={trade_id} leg={leg_id} data={_sl_set}')
+            # print(f'[HIST_UPDATE][SL_SYNC] trade={trade_id} leg={leg_id} data={_sl_set}')
             db._db['algo_trade_positions_history'].update_one(
                 {'trade_id': trade_id, 'leg_id': leg_id, 'exit_trade': None},
                 {'$set': _sl_set},
@@ -2006,10 +2009,10 @@ def _square_off_trade_like_manual(
             _update_position_history_exit(
                 db, t_id, leg_id, exit_price, 'squared_off', exit_timestamp
             )
-        print(
-            f'[SQUARE OFF] closed leg trade={t_id} leg={leg_id} '
-            f'price={exit_price} ts={exit_timestamp}'
-        )
+        # print(
+            # f'[SQUARE OFF] closed leg trade={t_id} leg={leg_id} '
+            # f'price={exit_price} ts={exit_timestamp}'
+        # )
 
     refreshed_trade = algo_trades_col.find_one({'_id': t_id}) or {}
     refreshed_legs = [leg for leg in (refreshed_trade.get('legs') or []) if isinstance(leg, dict)]
@@ -2028,14 +2031,14 @@ def _square_off_trade_like_manual(
                 'trade_status': 2,
             }},
         )
-        print(f'[SQUARE OFF] trade={t_id} marked SquaredOff')
+        # print(f'[SQUARE OFF] trade={t_id} marked SquaredOff')
         return True
 
-    print(
-        f'[SQUARE OFF] trade={t_id} not marked SquaredOff because one or more legs were not closed '
-        f'pending_exit_legs={len(pending_exit_legs)} '
-        f'remaining_history_open_legs={len(remaining_history_open_legs)}'
-    )
+    # print(
+        # f'[SQUARE OFF] trade={t_id} not marked SquaredOff because one or more legs were not closed '
+        # f'pending_exit_legs={len(pending_exit_legs)} '
+        # f'remaining_history_open_legs={len(remaining_history_open_legs)}'
+    # )
     return False
 
 
@@ -2373,15 +2376,24 @@ def _store_position_history(
                     leg = dict(leg)  # shallow copy — don't mutate caller's dict
                     leg['token']      = _dhan_tok
                     leg['ws_segment'] = _dhan_seg
-                    print(f'[STORE_HIST_TOKEN] {_underlying} {_opt} {_strike_raw} {_expiry} → dhan_token={_dhan_tok} seg={_dhan_seg}')
-                    # Subscribe this token to Dhan WS so we receive live ticks for it
+                    # print(f'[STORE_HIST_TOKEN] {_underlying} {_opt} {_strike_raw} {_expiry} → dhan_token={_dhan_tok} seg={_dhan_seg}')
+                    # Subscribe this token to Dhan WS so we receive live ticks for it.
+                    # In central-tick mode (algo.trade/algo.simulator) the local
+                    # dhan_ticker_manager singleton is never started — its .subscribe_tokens()
+                    # silently no-ops (self._ws is None) — so route through the proxy
+                    # to the shared CentralTickClient instead.
                     try:
-                        from features.dhan_ticker import dhan_ticker_manager as _dtm  # type: ignore
-                        _dtm.subscribe_tokens([_dhan_tok], exchange=_dhan_seg)
-                        print(f'[STORE_HIST_TOKEN] subscribed {_dhan_tok} to {_dhan_seg}')
+                        from features.broker_gateway import broker_ticker_manager as _btm_sub  # type: ignore
+                        if _btm_sub._central is not None:
+                            _btm_sub.subscribe_tokens([_dhan_tok], exchange=_dhan_seg)
+                        else:
+                            from features.dhan_ticker import dhan_ticker_manager as _dtm  # type: ignore
+                            _dtm.subscribe_tokens([_dhan_tok], exchange=_dhan_seg)
+                        # print(f'[STORE_HIST_TOKEN] subscribed {_dhan_tok} to {_dhan_seg}')
                     except Exception as _sub_e:
-                        print(f'[STORE_HIST_TOKEN] subscribe error: {_sub_e}')
+                        # print(f'[STORE_HIST_TOKEN] subscribe error: {_sub_e}')
                     # Get entry IV: Black-Scholes with entry_trade price + spot
+                        pass
                     try:
                         from features.live_option_chain import _bs  # type: ignore
                         from features.broker_gateway import broker_ticker_manager as _btm  # type: ignore
@@ -2391,18 +2403,19 @@ def _store_position_history(
                         _iv_spot = (_safe_float(_btm.spot_map.get(_underlying))
                                     or _safe_float(_et.get('underlying_at_trade'))
                                     or _safe_float(_et.get('underlying_trigger_price')))
-                        print(f'[ENTRY_IV_DEBUG] ltp={_iv_ltp} spot={_iv_spot} strike={_strike_raw} opt={_opt}')
+                        # print(f'[ENTRY_IV_DEBUG] ltp={_iv_ltp} spot={_iv_spot} strike={_strike_raw} opt={_opt}')
                         if _iv_ltp > 0 and _iv_spot > 0 and _strike_raw is not None:
                             _iv_calc, _, _tte, _, _rfr, _div_yields, _def_div = _bs()
                             _iv_T = _tte(_expiry)
                             _iv_q = _div_yields.get(_underlying, _def_div)
                             _iv_raw = _iv_calc(_iv_ltp, _iv_spot, float(_strike_raw), _iv_T, _rfr, _opt, _iv_q)
                             _entry_iv_val = round(_iv_raw * 100, 2)
-                            print(f'[ENTRY_IV_DEBUG] computed iv={_entry_iv_val}')
+                            # print(f'[ENTRY_IV_DEBUG] computed iv={_entry_iv_val}')
                             if _entry_iv_val > 0:
                                 leg['entry_iv'] = _entry_iv_val
                     except Exception as _iv_e:
-                        print(f'[ENTRY_IV_DEBUG] error: {_iv_e}')
+                        # print(f'[ENTRY_IV_DEBUG] error: {_iv_e}')
+                        pass
     except Exception:
         pass
 
@@ -2419,12 +2432,12 @@ def _store_position_history(
     if existing:
         return False, history_doc
     _insert_preview = {k: history_doc.get(k) for k in ('trade_id', 'leg_id', 'token', 'symbol', 'strike', 'option', 'expiry_date', 'position', 'entry_iv', 'entry_timestamp', 'status')}
-    print(f'[HIST_INSERT] algo_trade_positions_history data={_insert_preview}')
+    # print(f'[HIST_INSERT] algo_trade_positions_history data={_insert_preview}')
     result = history_col.insert_one(history_doc)
     inserted_id = str(result.inserted_id)
     history_doc['_id'] = inserted_id
     history_doc['id'] = inserted_id
-    print(f'[HIST_INSERT] inserted_id={inserted_id}')
+    # print(f'[HIST_INSERT] inserted_id={inserted_id}')
     try:
         history_col.update_one(
             {'_id': result.inserted_id},
@@ -2463,12 +2476,12 @@ def _store_position_history(
         )
     except Exception as exc:
         log.error('_store_position_history legs push error trade=%s: %s', trade_id_val, exc)
-    print(
-        f"[POSITION ENTRY] trade={history_doc['trade_id']} "
-        f"leg={history_doc['leg_id']} "
-        f"entry={history_doc['entry_timestamp']} "
-        f"history_id={inserted_id}"
-    )
+    # print(
+        # f"[POSITION ENTRY] trade={history_doc['trade_id']} "
+        # f"leg={history_doc['leg_id']} "
+        # f"entry={history_doc['entry_timestamp']} "
+        # f"history_id={inserted_id}"
+    # )
 
     # ── Resolve leg_cfg once — used by both notification calls below ──────────
     resolved_leg_cfg: dict = override_leg_cfg or {}
@@ -2541,18 +2554,18 @@ def _store_position_history(
                 status='triggered' if str(leg.get('momentum_triggered_at') or '').strip() else 'pending',
                 enabled=False if str(leg.get('momentum_triggered_at') or '').strip() else True,
             )
-        print(
-            '[ENTRY FEATURE SEED]',
-            {
-                'trade_id': history_doc.get('trade_id'),
-                'leg_id': history_doc.get('leg_id'),
-                'history_leg_id': inserted_id,
-                'sl_enabled': bool(resolved_leg_cfg.get('LegStopLoss')),
-                'target_enabled': bool(resolved_leg_cfg.get('LegTarget')),
-                'trail_enabled': bool(resolved_leg_cfg.get('LegTrailSL')),
-                'momentum_type': str((resolved_leg_cfg.get('LegMomentum') or {}).get('Type') or 'None'),
-            },
-        )
+        # print(
+            # '[ENTRY FEATURE SEED]',
+            # {
+                # 'trade_id': history_doc.get('trade_id'),
+                # 'leg_id': history_doc.get('leg_id'),
+                # 'history_leg_id': inserted_id,
+                # 'sl_enabled': bool(resolved_leg_cfg.get('LegStopLoss')),
+                # 'target_enabled': bool(resolved_leg_cfg.get('LegTarget')),
+                # 'trail_enabled': bool(resolved_leg_cfg.get('LegTrailSL')),
+                # 'momentum_type': str((resolved_leg_cfg.get('LegMomentum') or {}).get('Type') or 'None'),
+            # },
+        # )
     except Exception as _mfe:
         log.warning('simple_momentum feature seed error: %s', _mfe)
 
@@ -2591,14 +2604,14 @@ def _validate_trade_leg_storage(db: MongoData, trade_id: str) -> bool:
                 'has_exit_trade': bool(exit_trade),
             })
     if invalid_legs:
-        print(
-            '[LEGS STORAGE ERROR]',
-            {
-                'trade_id': normalized_trade_id,
-                'message': 'Entered/closed legs must be stored as string history ids only',
-                'invalid_legs': invalid_legs,
-            },
-        )
+        # print(
+            # '[LEGS STORAGE ERROR]',
+            # {
+                # 'trade_id': normalized_trade_id,
+                # 'message': 'Entered/closed legs must be stored as string history ids only',
+                # 'invalid_legs': invalid_legs,
+            # },
+        # )
         return False
     return True
 
@@ -2646,28 +2659,29 @@ def _update_position_history_exit(
             'exit_timestamp': now_ts,
             'last_saw_price': exit_price,
         }
-        print(f'[HIST_UPDATE][EXIT] trade={trade_id} leg={leg_id} query={_q} existing_sample={_existing}')
-        print(f'[HIST_UPDATE][EXIT] set_data={_exit_set}')
+        # print(f'[HIST_UPDATE][EXIT] trade={trade_id} leg={leg_id} query={_q} existing_sample={_existing}')
+        # print(f'[HIST_UPDATE][EXIT] set_data={_exit_set}')
         result = db._db['algo_trade_positions_history'].update_one(_q, {'$set': _exit_set})
-        print(f'[HIST_UPDATE][EXIT] modified_count={result.modified_count} matched_count={result.matched_count}')
+        # print(f'[HIST_UPDATE][EXIT] modified_count={result.modified_count} matched_count={result.matched_count}')
         if result.modified_count > 0:
-            print(
-                f"[POSITION EXIT] trade={trade_id} "
-                f"leg={leg_id} "
-                f"exit={now_ts} "
-                f"price={exit_price} "
-                f"reason={exit_reason}"
-            )
+            # print(
+                # f"[POSITION EXIT] trade={trade_id} "
+                # f"leg={leg_id} "
+                # f"exit={now_ts} "
+                # f"price={exit_price} "
+                # f"reason={exit_reason}"
+            # )
+            pass
         else:
             # Check what's in history for this trade — helps diagnose mismatch
             _all = list(db._db['algo_trade_positions_history'].find(
                 {'trade_id': trade_id},
                 {'leg_id': 1, 'id': 1, 'exit_trade': 1, '_id': 0}
             ))
-            print(f'[POS_EXIT_DEBUG] NO_MATCH trade={trade_id} leg={leg_id} all_history={_all}')
+            # print(f'[POS_EXIT_DEBUG] NO_MATCH trade={trade_id} leg={leg_id} all_history={_all}')
     except Exception as exc:
         log.error('_update_position_history_exit error trade=%s leg=%s: %s', trade_id, leg_id, exc)
-        print(f'[POS_EXIT_DEBUG] EXCEPTION trade={trade_id} leg={leg_id}: {exc}')
+        # print(f'[POS_EXIT_DEBUG] EXCEPTION trade={trade_id} leg={leg_id}: {exc}')
     mark_execute_order_dirty_from_trade_id(db, trade_id)
 
 
@@ -2966,10 +2980,10 @@ def _queue_original_legs_if_needed(db: MongoData, trade: dict, now_ts: str) -> t
                 now_ts=now_ts,
             )
             if queued:
-                print(
-                    f'[LEG MOMENTUM QUEUED] trade={trade_id} leg_id={leg_id} leg_type={leg_type} '
-                    f'momentum={leg_config.get("LegMomentum")}'
-                )
+                # print(
+                    # f'[LEG MOMENTUM QUEUED] trade={trade_id} leg_id={leg_id} leg_type={leg_type} '
+                    # f'momentum={leg_config.get("LegMomentum")}'
+                # )
                 created_any = True
             continue
 
@@ -2990,11 +3004,11 @@ def _queue_original_legs_if_needed(db: MongoData, trade: dict, now_ts: str) -> t
         new_leg = _build_pending_leg(str(leg_id), leg_config, trade, now_ts, '', leg_type=leg_type)
         new_leg['is_lazy'] = False
         push_new_leg_in_db(db, trade_id, new_leg)
-        print(
-            f'[LEG QUEUED] trade={trade_id} leg_id={leg_id} leg_type={leg_type} '
-            f'option={new_leg.get("option")} expiry_kind={new_leg.get("expiry_kind")} '
-            f'position={new_leg.get("position")} lot_config_value={new_leg.get("lot_config_value")}'
-        )
+        # print(
+            # f'[LEG QUEUED] trade={trade_id} leg_id={leg_id} leg_type={leg_type} '
+            # f'option={new_leg.get("option")} expiry_kind={new_leg.get("expiry_kind")} '
+            # f'position={new_leg.get("position")} lot_config_value={new_leg.get("lot_config_value")}'
+        # )
         created_any = True
 
     if not created_any:
@@ -3170,10 +3184,10 @@ def _queue_lazy_momentum_to_feature_status(
         if not result.upserted_id:
             log.info('momentum_pending already active for trade=%s leg=%s — skipping', trade_id, queued_leg_id)
             return False
-        print(
-            f'[MOMENTUM QUEUED] trade={trade_id} leg={queued_leg_id} parent={triggered_by} '
-            f'type={doc["momentum_type"]} value={doc["momentum_value"]} option={option_type} leg_type={leg_type}'
-        )
+        # print(
+            # f'[MOMENTUM QUEUED] trade={trade_id} leg={queued_leg_id} parent={triggered_by} '
+            # f'type={doc["momentum_type"]} value={doc["momentum_value"]} option={option_type} leg_type={leg_type}'
+        # )
         mark_execute_order_dirty_from_trade_id(db, trade_id)
         return True
     except Exception as exc:
@@ -3336,11 +3350,11 @@ def _queue_pending_entry_feature_status(
             result = feature_col.insert_one(doc)
             if not result.inserted_id:
                 return False
-        print(
-            f'[PENDING ENTRY QUEUED] trade={trade_id} leg={normalized_leg_id} '
-            f'leg_type={doc["leg_type"]} reentry_type={doc["reentry_type"] or "-"} '
-            f'is_lazy={doc["is_lazy"]} mode={str(trade.get("activation_mode") or "")}'
-        )
+        # print(
+            # f'[PENDING ENTRY QUEUED] trade={trade_id} leg={normalized_leg_id} '
+            # f'leg_type={doc["leg_type"]} reentry_type={doc["reentry_type"] or "-"} '
+            # f'is_lazy={doc["is_lazy"]} mode={str(trade.get("activation_mode") or "")}'
+        # )
         mark_execute_order_dirty_from_trade(trade)
         return True
     except Exception as exc:
@@ -3466,10 +3480,10 @@ def _queue_live_broker_pending_momentum_entry(
     from features.monitoring_throttle import mark_order_blocked, mark_order_resolved
     if not broker_entry.get('order_id'):
         momentum_order_error = str(broker_entry.get('error') or 'live_order_failed')
-        print(
-            f'[MOMENTUM BROKER ORDER BLOCKED] trade={trade_id} leg={leg_id} '
-            f'reason={momentum_order_error}'
-        )
+        # print(
+            # f'[MOMENTUM BROKER ORDER BLOCKED] trade={trade_id} leg={leg_id} '
+            # f'reason={momentum_order_error}'
+        # )
         mark_order_blocked(trade_id)
         if _is_terminal_broker_rejection(momentum_order_error):
             log.error(
@@ -3563,11 +3577,11 @@ def _queue_live_broker_pending_momentum_entry(
             'broker_limit_price': _safe_float(broker_entry.get('limit_price')),
         }},
     )
-    print(
-        f'[MOMENTUM BROKER ORDER ARMED] trade={trade_id} leg={leg_id} '
-        f'current={current_price} target={target_price} order_type={forced_order_type} '
-        f'order_id={str(broker_entry.get("order_id") or "-")}'
-    )
+    # print(
+        # f'[MOMENTUM BROKER ORDER ARMED] trade={trade_id} leg={leg_id} '
+        # f'current={current_price} target={target_price} order_type={forced_order_type} '
+        # f'order_id={str(broker_entry.get("order_id") or "-")}'
+    # )
     if broker_entry_status == 'COMPLETE':
         refreshed_trade = db._db['algo_trades'].find_one({'_id': trade_id}) or trade
         refreshed_legs = [l for l in (refreshed_trade.get('legs') or []) if isinstance(l, dict)]
@@ -3711,8 +3725,9 @@ def _process_momentum_pending_feature_legs(
         )
         # print(f'[PENDING FEATURE FLOW] trade_id={trade_id} mode={activation_mode or "-"} state=processing_rows_reactivated count={int(reactivated.modified_count or 0)}')
     except Exception as exc:
-        print(f'[PENDING FEATURE FLOW] trade_id={trade_id} mode={activation_mode or "-"} state=processing_rows_reactivate_error error={exc}')
+        # print(f'[PENDING FEATURE FLOW] trade_id={trade_id} mode={activation_mode or "-"} state=processing_rows_reactivate_error error={exc}')
 
+        pass
     try:
         active_docs = list(feature_col.find({
             'trade_id': trade_id,
@@ -3806,7 +3821,7 @@ def _process_momentum_pending_feature_legs(
                     _qp = _safe_float(_q.get('last_price'))
                     if _qp > 0:
                         spot_price = _qp
-                        print(f'[SPOT QUOTE] underlying={underlying} spot={spot_price} source=kite_quote')
+                        # print(f'[SPOT QUOTE] underlying={underlying} spot={spot_price} source=kite_quote')
         except Exception as exc:
             log.warning('[SPOT QUOTE] fallback error underlying=%s: %s', underlying, exc)
             # print(f'[PENDING FEATURE FLOW] trade_id={trade_id} mode={activation_mode or "-"} state=spot_quote_error underlying={underlying} error={exc}')
@@ -3856,7 +3871,7 @@ def _process_momentum_pending_feature_legs(
                     {'_id': _doc_id, 'status': 'processing'},
                     {'$set': {'status': 'active', 'processing_started_at': None}},
                 )
-                print(f'[ENTRY TIME GATE] leg={leg_id} mode={activation_mode} now={_now_hhmm} entry_time={_entry_hhmm} — waiting')
+                # print(f'[ENTRY TIME GATE] leg={leg_id} mode={activation_mode} now={_now_hhmm} entry_time={_entry_hhmm} — waiting')
                 continue
 
         # ── Resolve expiry / strike if not yet done ──────────────────────────
@@ -3972,7 +3987,7 @@ def _process_momentum_pending_feature_legs(
                         _chain_ltp = _safe_float(sel.get('ltp'))
                         if token and _chain_ltp > 0 and ltp_map is not None:
                             ltp_map[token] = _chain_ltp
-                        print(f'[LIVE CHAIN RESOLVED] leg={leg_id} underlying={underlying} expiry={expiry} strike={strike} ltp={_chain_ltp} token={token}')
+                        # print(f'[LIVE CHAIN RESOLVED] leg={leg_id} underlying={underlying} expiry={expiry} strike={strike} ltp={_chain_ltp} token={token}')
                 except Exception as exc:
                     log.warning('live chain resolve error leg=%s: %s', leg_id, exc)
                     # print(f'[PENDING FEATURE FLOW] trade_id={trade_id} leg_id={leg_id or "-"} mode={activation_mode or "-"} state=live_chain_exception error={exc}')
@@ -4041,12 +4056,12 @@ def _process_momentum_pending_feature_legs(
                     token = broker_tok
                     symbol = str(tok_doc.get('symbol') or symbol or broker_tok)
                     _needs_db_write = True
-                    print(
-                        f'[MOMENTUM BROKER TOKEN] leg={leg_id} '
-                        f'underlying={underlying} strike={strike} '
-                        f'expiry={str(expiry)[:10]} option={option_type} '
-                        f'token={token} symbol={symbol}'
-                    )
+                    # print(
+                        # f'[MOMENTUM BROKER TOKEN] leg={leg_id} '
+                        # f'underlying={underlying} strike={strike} '
+                        # f'expiry={str(expiry)[:10]} option={option_type} '
+                        # f'token={token} symbol={symbol}'
+                    # )
             except Exception as _kt_exc:
                 log.warning('momentum_pending broker token lookup error leg=%s: %s', leg_id, _kt_exc)
 
@@ -4103,11 +4118,11 @@ def _process_momentum_pending_feature_legs(
             if _chain_ltp > 0:
                 current_price = _chain_ltp
             else:
-                print(
-                    f'[LIVE PRICE MISSING] leg={leg_id} token={token} '
-                    f'underlying={underlying} strike={strike} option={option_type} '
-                    f'— no live LTP from WS or chain, skipping tick (will retry next tick)'
-                )
+                # print(
+                    # f'[LIVE PRICE MISSING] leg={leg_id} token={token} '
+                    # f'underlying={underlying} strike={strike} option={option_type} '
+                    # f'— no live LTP from WS or chain, skipping tick (will retry next tick)'
+                # )
                 try:
                     feature_col.update_one(
                         {'_id': feat_doc['_id'], 'status': 'processing'},
@@ -4196,10 +4211,10 @@ def _process_momentum_pending_feature_legs(
                     )
                 except Exception as exc:
                     log.warning('momentum_pending arm error leg=%s: %s', leg_id, exc)
-                print(
-                    f'[MOMENTUM ARMED] leg={leg_id} type={momentum_type} value={momentum_value} '
-                    f'base={base_price} target={target_price} strike={strike} option={option_type}'
-                )
+                # print(
+                    # f'[MOMENTUM ARMED] leg={leg_id} type={momentum_type} value={momentum_value} '
+                    # f'base={base_price} target={target_price} strike={strike} option={option_type}'
+                # )
                 if activation_mode == 'live':
                     is_sell_pos = _is_sell(position_str)
                     all_leg_configs = _resolve_trade_leg_configs(trade)
@@ -4280,7 +4295,7 @@ def _process_momentum_pending_feature_legs(
                     lazy_entry_vix=_retry_vix,
                 )
                 if queued:
-                    print(f'[MOMENTUM BROKER ORDER RETRY OK] trade={trade_id} leg={leg_id}')
+                    # print(f'[MOMENTUM BROKER ORDER RETRY OK] trade={trade_id} leg={leg_id}')
                     continue
                 # Placement still failing — fall through to tick-level trigger check
 
@@ -4299,10 +4314,10 @@ def _process_momentum_pending_feature_legs(
                     pass
                 continue
 
-            print(
-                f'[MOMENTUM OK] leg={leg_id} type={momentum_type} value={momentum_value} '
-                f'base={base_price} target={target_price} current={_mom_check_price} — entering'
-            )
+            # print(
+                # f'[MOMENTUM OK] leg={leg_id} type={momentum_type} value={momentum_value} '
+                # f'base={base_price} target={target_price} current={_mom_check_price} — entering'
+            # )
         is_sell_pos = _is_sell(position_str)
         all_leg_configs = _resolve_trade_leg_configs(trade)
         leg_cfg = all_leg_configs.get(lazy_leg_ref) or all_leg_configs.get(leg_id) or {}
@@ -4433,11 +4448,11 @@ def _process_momentum_pending_feature_legs(
                     'order_placed_at': exchange_ts,
                     'convert_after':  broker_result.get('convert_after', 40),
                 })
-                print(
-                    f'[LIVE ENTRY ORDER PLACED] trade={trade_id} leg={leg_id} '
-                    f'order_id={order_id} strike={strike} option={option_type} '
-                    f'entry_price={entry_price} sl={sl_price}'
-                )
+                # print(
+                    # f'[LIVE ENTRY ORDER PLACED] trade={trade_id} leg={leg_id} '
+                    # f'order_id={order_id} strike={strike} option={option_type} '
+                    # f'entry_price={entry_price} sl={sl_price}'
+                # )
             except Exception as _oe:
                 log.error('[LIVE ENTRY] order error leg=%s trade=%s: %s', leg_id, trade_id, _oe)
                 feature_col.update_one(
@@ -4453,10 +4468,10 @@ def _process_momentum_pending_feature_legs(
                 {'$set': {'status': 'triggered', 'triggered_at': now_ts}},
             )
             entry_label = 'PENDING ENTRY' if is_instant_entry else 'MOMENTUM ENTRY'
-            print(
-                f'[{entry_label}] trade={trade_id} leg={leg_id} entry_price={entry_price} '
-                f'sl={sl_price} strike={strike} option={option_type}'
-            )
+            # print(
+                # f'[{entry_label}] trade={trade_id} leg={leg_id} entry_price={entry_price} '
+                # f'sl={sl_price} strike={strike} option={option_type}'
+            # )
             # _store_position_history handles everything:
             #   1. Insert full leg data → algo_trade_positions_history
             #   2. $pull any dict with matching leg_id from legs[] (removes pending placeholder)
@@ -4821,7 +4836,7 @@ def trigger_live_exit_followups(
             )
             if reentry_result:
                 actions.append(reentry_result)
-                print(f'[LIVE REENTRY QUEUED] trade={normalized_trade_id} leg={normalized_leg_id} reason={normalized_reason} result={reentry_result}')
+                # print(f'[LIVE REENTRY QUEUED] trade={normalized_trade_id} leg={normalized_leg_id} reason={normalized_reason} result={reentry_result}')
 
     # ── Momentum pending leg check (always — lazy legs may be waiting) ─────────
     refreshed_trade = db._db['algo_trades'].find_one({'_id': normalized_trade_id}) or trade
@@ -4851,10 +4866,11 @@ def trigger_live_exit_followups(
         )
 
     if actions:
-        print(
-            f'[LIVE EXIT FOLLOWUPS] trade={normalized_trade_id} leg={normalized_leg_id} '
-            f'reason={normalized_reason} actions={actions}'
-        )
+        # print(
+            # f'[LIVE EXIT FOLLOWUPS] trade={normalized_trade_id} leg={normalized_leg_id} '
+            # f'reason={normalized_reason} actions={actions}'
+        # )
+        pass
     return actions
 
 
@@ -4968,15 +4984,15 @@ def _try_enter_pending_leg(db: MongoData, trade: dict, leg: dict,
                     _qp = _safe_float(_q.get('last_price'))
                     if _qp > 0:
                         spot_price = _qp
-                        print(f'[SPOT QUOTE] leg={leg_id_log} underlying={underlying} spot={spot_price} source=kite_quote')
+                        # print(f'[SPOT QUOTE] leg={leg_id_log} underlying={underlying} spot={spot_price} source=kite_quote')
         except Exception as _spot_exc:
             log.warning('[SPOT QUOTE] leg=%s underlying=%s error: %s', leg_id_log, underlying, _spot_exc)
 
-    print(
-        f'[STRIKE CALC] leg={leg_id_log} type={option_type} '
-        f'spot_price={spot_price} mode={activation_mode} '
-        f'source={"fast_forward_event" if activation_mode in ("fast-forward", "forward-test") else ("kite_live" if _is_strict_history_leg_mode(activation_mode) else "db")}'
-    )
+    # print(
+        # f'[STRIKE CALC] leg={leg_id_log} type={option_type} '
+        # f'spot_price={spot_price} mode={activation_mode} '
+        # f'source={"fast_forward_event" if activation_mode in ("fast-forward", "forward-test") else ("kite_live" if _is_strict_history_leg_mode(activation_mode) else "db")}'
+    # )
 
     if spot_price <= 0:
         entry_print(f'[ENTRY MISS] leg={leg_id_log} underlying={underlying} snapshot={snapshot_timestamp} reason=spot_price_missing_or_zero')
@@ -5031,10 +5047,10 @@ def _try_enter_pending_leg(db: MongoData, trade: dict, leg: dict,
             if live_chain_cache is not None:
                 live_chain_cache[_chain_cache_key] = _chain
         if not _chain.get('CE') and not _chain.get('PE'):
-            print(
-                f'[ENTRY MISS] leg={leg_id_log} underlying={underlying} option={option_type} '
-                f'expiry={expiry} reason=empty_live_chain'
-            )
+            # print(
+                # f'[ENTRY MISS] leg={leg_id_log} underlying={underlying} option={option_type} '
+                # f'expiry={expiry} reason=empty_live_chain'
+            # )
             return False, 'empty_live_chain'
         _sel = select_strike_live(
             _chain, entry_kind, strike_param_raw,
@@ -5042,10 +5058,10 @@ def _try_enter_pending_leg(db: MongoData, trade: dict, leg: dict,
             spot_price, underlying, leg_id=leg_id_log,
         )
         if not _sel:
-            print(
-                f'[ENTRY MISS] leg={leg_id_log} underlying={underlying} option={option_type} '
-                f'expiry={expiry} reason=no_strike_found entry_kind={entry_kind}'
-            )
+            # print(
+                # f'[ENTRY MISS] leg={leg_id_log} underlying={underlying} option={option_type} '
+                # f'expiry={expiry} reason=no_strike_found entry_kind={entry_kind}'
+            # )
             return False, 'no_strike_found'
         strike = _sel['strike']
         token  = str(_sel['token'] or '')
@@ -5217,11 +5233,11 @@ def _try_enter_pending_leg(db: MongoData, trade: dict, leg: dict,
                 )
             except Exception as exc:
                 log.warning('simple momentum armed notification error leg=%s: %s', leg_id_log, exc)
-            print(
-                f'[MOMENTUM ARMED] leg={leg_id_log} type={_momentum_type} '
-                f'value={_momentum_value} base={base_price} target={target_price} '
-                f'strike={strike} option={option_type}'
-            )
+            # print(
+                # f'[MOMENTUM ARMED] leg={leg_id_log} type={_momentum_type} '
+                # f'value={_momentum_value} base={base_price} target={target_price} '
+                # f'strike={strike} option={option_type}'
+            # )
             return False, 'momentum_wait'
 
         if not _is_simple_momentum_triggered(_mom_check_px, target_price, _momentum_type):
@@ -5319,12 +5335,12 @@ def _try_enter_pending_leg(db: MongoData, trade: dict, leg: dict,
                 # BUY:  SL hit = price FELL below cost; wait for price to RISE back to cost
                 _at_reached = (_at_cur_price <= _at_cost) if _at_is_sell else (_at_cur_price >= _at_cost)
                 if _at_cost <= 0 or not _at_reached:
-                    print(
-                        f'[ATCOST WAIT] leg={leg_id_log} cost={_at_cost} '
-                        f'current={_at_cur_price} sell={_at_is_sell}'
-                    )
+                    # print(
+                        # f'[ATCOST WAIT] leg={leg_id_log} cost={_at_cost} '
+                        # f'current={_at_cur_price} sell={_at_is_sell}'
+                    # )
                     return False, 'atcost_wait'
-                print(f'[ATCOST OK] leg={leg_id_log} cost={_at_cost} current={_at_cur_price} — entering at cost')
+                # print(f'[ATCOST OK] leg={leg_id_log} cost={_at_cost} current={_at_cur_price} — entering at cost')
                 expiry            = _at_expiry
                 strike            = _at_strike
                 resolved_chain_doc = _at_chain
@@ -5448,12 +5464,12 @@ def _try_enter_pending_leg(db: MongoData, trade: dict, leg: dict,
         f"spot_price={spot_price} atm_strike={strike} entry_price={entry_price} "
         f"lot_config_value={lot_config_value} actual_quantity={actual_quantity}"
     )
-    print(
-        f'[ENTRY PRICE SOURCE] trade_id={str(trade.get("_id") or "")} '
-        f'leg={leg_id_str} mode={str(trade.get("activation_mode") or "")} '
-        f'source={entry_price_source} token={token or "-"} symbol={symbol or "-"} '
-        f'price={entry_price}'
-    )
+    # print(
+        # f'[ENTRY PRICE SOURCE] trade_id={str(trade.get("_id") or "")} '
+        # f'leg={leg_id_str} mode={str(trade.get("activation_mode") or "")} '
+        # f'source={entry_price_source} token={token or "-"} symbol={symbol or "-"} '
+        # f'price={entry_price}'
+    # )
 
     # ── Pre-entry delta check (live and fast-forward) ─────────────────────────
     # If full chain was already fetched (DeltaRange / Premium entry), chain_delta is
@@ -5470,10 +5486,10 @@ def _try_enter_pending_leg(db: MongoData, trade: dict, leg: dict,
                 _live_delta = _safe_float(_delta_info.get('delta'))
                 _live_ltp   = _safe_float(_delta_info.get('ltp')) or _live_ltp
                 _live_iv    = _safe_float(_delta_info.get('iv')) or _live_iv
-            print(
-                f'[PRE-ENTRY DELTA] leg={leg_id_str} underlying={underlying} expiry={expiry} '
-                f'strike={strike} opt={option_type} delta={_live_delta} ltp={_live_ltp} iv={_live_iv}%'
-            )
+            # print(
+                # f'[PRE-ENTRY DELTA] leg={leg_id_str} underlying={underlying} expiry={expiry} '
+                # f'strike={strike} opt={option_type} delta={_live_delta} ltp={_live_ltp} iv={_live_iv}%'
+            # )
             _entry_kind = str(leg_cfg.get('EntryType') or '').strip()
             if 'DeltaRange' in _entry_kind and _live_delta != 0.0:
                 _sp_raw = leg_cfg.get('StrikeParameter') or {}
@@ -5481,11 +5497,11 @@ def _try_enter_pending_leg(db: MongoData, trade: dict, leg: dict,
                 _upper = _safe_float((_sp_raw if isinstance(_sp_raw, dict) else {}).get('UpperRange', 0)) / 100.0
                 _abs_delta = abs(_live_delta)
                 if _lower > 0 and _upper > 0 and not (_lower <= _abs_delta <= _upper):
-                    print(
-                        f'[PRE-ENTRY DELTA BLOCK] leg={leg_id_str} strike={strike} opt={option_type} '
-                        f'delta={_live_delta} abs={_abs_delta:.4f} range=[{_lower:.2f},{_upper:.2f}] '
-                        f'— delta out of range, skipping entry'
-                    )
+                    # print(
+                        # f'[PRE-ENTRY DELTA BLOCK] leg={leg_id_str} strike={strike} opt={option_type} '
+                        # f'delta={_live_delta} abs={_abs_delta:.4f} range=[{_lower:.2f},{_upper:.2f}] '
+                        # f'— delta out of range, skipping entry'
+                    # )
                     return False, 'delta_out_of_range'
         except Exception as _dex:
             log.warning('[PRE-ENTRY DELTA] check error leg=%s: %s', leg_id_str, _dex)
@@ -5503,10 +5519,10 @@ def _try_enter_pending_leg(db: MongoData, trade: dict, leg: dict,
     )
     if not bool(mode_entry_order.get('allowed', True)):
         error_message = str(mode_entry_order.get('error') or 'live_order_failed')
-        print(
-            f'[ENTRY BLOCKED] trade_id={str(trade.get("_id") or "")} '
-            f'leg={leg_id_str} mode={activation_mode} reason={error_message}'
-        )
+        # print(
+            # f'[ENTRY BLOCKED] trade_id={str(trade.get("_id") or "")} '
+            # f'leg={leg_id_str} mode={activation_mode} reason={error_message}'
+        # )
         return False, error_message
     entry_trade_payload.update(mode_entry_order.get('payload') or {})
     entry_trade_payload = _decorate_entry_trade_lifecycle(
@@ -5573,16 +5589,18 @@ def _try_enter_pending_leg(db: MongoData, trade: dict, leg: dict,
                     }},
                 )
             if inserted and history_doc:
-                print(
-                    f"[LAZY LEG ENTRY SYNC] trade={history_doc['trade_id']} "
-                    f"leg={history_doc['leg_id']} "
-                    f"history_id={history_doc.get('_id') or '-'}"
-                )
+                # print(
+                    # f"[LAZY LEG ENTRY SYNC] trade={history_doc['trade_id']} "
+                    # f"leg={history_doc['leg_id']} "
+                    # f"history_id={history_doc.get('_id') or '-'}"
+                # )
+                pass
             elif _is_live_entry_order_pending(activation_mode, entry_trade_payload):
-                print(
-                    f"[LIVE ENTRY ORDER OPEN] trade={str(trade.get('_id') or '')} "
-                    f"leg={leg_id_str} order_id={str(entry_trade_payload.get('order_id') or '-')}"
-                )
+                # print(
+                    # f"[LIVE ENTRY ORDER OPEN] trade={str(trade.get('_id') or '')} "
+                    # f"leg={leg_id_str} order_id={str(entry_trade_payload.get('order_id') or '-')}"
+                # )
+                pass
         else:
             db._db['algo_trades'].update_one(
                 {'_id': str(trade.get('_id') or '')},
@@ -5620,18 +5638,20 @@ def _try_enter_pending_leg(db: MongoData, trade: dict, leg: dict,
             if refreshed_leg and not _is_live_entry_order_pending(activation_mode, entry_trade_payload):
                 inserted, history_doc = _store_position_history(db, refreshed_trade, refreshed_leg)
                 if inserted and history_doc:
-                    print(
-                        f"[LAZY LEG ENTRY SYNC] trade={history_doc['trade_id']} "
-                        f"leg={history_doc['leg_id']} "
-                        f"history_id={history_doc.get('_id') or '-'}"
-                    )
+                    # print(
+                        # f"[LAZY LEG ENTRY SYNC] trade={history_doc['trade_id']} "
+                        # f"leg={history_doc['leg_id']} "
+                        # f"history_id={history_doc.get('_id') or '-'}"
+                    # )
+                    pass
             elif refreshed_leg and _is_live_entry_order_pending(activation_mode, entry_trade_payload):
-                print(
-                    f"[LIVE ENTRY ORDER OPEN] trade={str(trade.get('_id') or '')} "
-                    f"leg={leg_id_str} order_id={str(entry_trade_payload.get('order_id') or '-')}"
-                )
+                # print(
+                    # f"[LIVE ENTRY ORDER OPEN] trade={str(trade.get('_id') or '')} "
+                    # f"leg={leg_id_str} order_id={str(entry_trade_payload.get('order_id') or '-')}"
+                # )
 
         # ── AtCost reentry entered: update feature status to triggered ─────────
+                pass
         if str(leg.get('reentry_type') or '') == 'AtCost':
             _triggered_by = str(leg.get('triggered_by') or '')
             if _triggered_by:
@@ -5777,10 +5797,10 @@ def apply_resolved_live_entries(
             lot_size=leg_lot_size,
         )
         if not bool(mode_entry_order.get('allowed', True)):
-            print(
-                f'[LIVE ENTRY SKIP] trade={trade_id} leg={leg_id} '
-                f'reason={str(mode_entry_order.get("error") or "live_order_failed")}'
-            )
+            # print(
+                # f'[LIVE ENTRY SKIP] trade={trade_id} leg={leg_id} '
+                # f'reason={str(mode_entry_order.get("error") or "live_order_failed")}'
+            # )
             continue
         entry_trade_payload.update(mode_entry_order.get('payload') or {})
         entry_trade_payload = _decorate_entry_trade_lifecycle(
@@ -5860,12 +5880,12 @@ def apply_resolved_live_entries(
         except Exception:
             pass
         if inserted and history_doc:
-            print(
-                f'[LIVE ENTRY SYNC] trade={trade_id} '
-                f'leg={history_doc["leg_id"]} '
-                f'entry={history_doc["entry_timestamp"]} '
-                f'history_id={history_doc.get("_id") or "-"}'
-            )
+            # print(
+                # f'[LIVE ENTRY SYNC] trade={trade_id} '
+                # f'leg={history_doc["leg_id"]} '
+                # f'entry={history_doc["entry_timestamp"]} '
+                # f'history_id={history_doc.get("_id") or "-"}'
+            # )
             applied_entries.append({
                 'trade_id': trade_id,
                 'leg_id': history_doc['leg_id'],
@@ -5873,11 +5893,12 @@ def apply_resolved_live_entries(
                 'entry_timestamp': history_doc['entry_timestamp'],
             })
         elif is_live_pending_order:
-            print(
-                f'[LIVE ENTRY ORDER OPEN] trade={trade_id} '
-                f'leg={leg_id} order_id={str(entry_trade_payload.get("order_id") or "-")}'
-            )
+            # print(
+                # f'[LIVE ENTRY ORDER OPEN] trade={trade_id} '
+                # f'leg={leg_id} order_id={str(entry_trade_payload.get("order_id") or "-")}'
+            # )
 
+            pass
     _validate_trade_leg_storage(db, trade_id)
     return applied_entries
 
@@ -6757,12 +6778,12 @@ def _prefetch_backtest_market_data_once(db: MongoData, trade_date: str, records:
     if not market_cache:
         return
     underlyings = list((market_cache or {}).get('underlyings') or [])
-    print(
-        '[BACKTEST MARKET DATA READY] '
-        f'trade_date={trade_date} '
-        f'underlyings={",".join(underlyings) if underlyings else "-"} '
-        f'option_chain_and_spot_loaded=true'
-    )
+    # print(
+        # '[BACKTEST MARKET DATA READY] '
+        # f'trade_date={trade_date} '
+        # f'underlyings={",".join(underlyings) if underlyings else "-"} '
+        # f'option_chain_and_spot_loaded=true'
+    # )
     _clear_market_cache_snapshot(market_cache)
 
 
@@ -7334,9 +7355,9 @@ def _fetch_dhan_index_quotes(db: MongoData, underlyings: set[str]) -> dict[str, 
                         live_prev_close_dbg,
                         lambda: _previous_session_close(col, underlying, session_day),
                     )
-                    print(f"[DHAN QUOTE DEBUG] underlying={underlying} token={token} "
-                          f"raw_info={info} ws_prev_close_map={live_prev_close_dbg} "
-                          f"resolved_prev_close={prev_close}")
+                    # print(f"[DHAN QUOTE DEBUG] underlying={underlying} token={token} "
+                          # f"raw_info={info} ws_prev_close_map={live_prev_close_dbg} "
+                          # f"resolved_prev_close={prev_close}")
                     quotes[underlying] = _quote_entry(
                         spot_price, prev_close,
                         _safe_float(ohlc.get('open')), _safe_float(ohlc.get('high')), _safe_float(ohlc.get('low')),
@@ -7523,8 +7544,9 @@ def _fetch_dhan_broker_option_positions(
     import time as _prof_time
     _prof_t0 = _prof_time.perf_counter()
     def _prof(label: str) -> None:
-        print(f"[POSITIONS_PROFILE] {label}: {_prof_time.perf_counter() - _prof_t0:.3f}s elapsed")
+        # print(f"[POSITIONS_PROFILE] {label}: {_prof_time.perf_counter() - _prof_t0:.3f}s elapsed")
 
+        pass
     raw_db = db._db if hasattr(db, '_db') else db
     broker_status: list[dict] = []
     normalized_selected_broker_id = str(selected_broker_id or '').strip()
@@ -7780,7 +7802,7 @@ def _fetch_dhan_broker_option_positions(
                 payload = response.json() if response.ok else {}
                 # Debug: raw Dhan /v2/positions response, untouched by our entry_price/exit_price
                 # normalization below — compare this against Dhan's own UI numbers when they drift.
-                print(f"[DHAN RAW /v2/positions] broker_id={dhan_account_doc_id} status={response.status_code} payload_len={len(str(payload))}")
+                # print(f"[DHAN RAW /v2/positions] broker_id={dhan_account_doc_id} status={response.status_code} payload_len={len(str(payload))}")
                 _prof("after dhan /v2/positions payload parse+print")
                 if isinstance(payload, list):
                     raw_positions = payload
@@ -8229,14 +8251,14 @@ def _fetch_dhan_broker_option_positions(
             realized_pnl = (
                 (exit_price - entry_price) if position == 'BUY' else (entry_price - exit_price)
             ) * quantity
-            print(
-                f'[EXITED-LEG DEBUG] token={token} position={position} '
-                f'buyQty={buy_qty} sellQty={sell_qty} '
-                f'carryForwardBuyQty={carry_forward_buy_qty} carryForwardSellQty={carry_forward_sell_qty} '
-                f'buyAvg={buy_avg} sellAvg={sell_avg} costPrice={cost_price} '
-                f'entry_price={entry_price} exit_price={exit_price} quantity={quantity} '
-                f'realized_pnl={realized_pnl}'
-            )
+            # print(
+                # f'[EXITED-LEG DEBUG] token={token} position={position} '
+                # f'buyQty={buy_qty} sellQty={sell_qty} '
+                # f'carryForwardBuyQty={carry_forward_buy_qty} carryForwardSellQty={carry_forward_sell_qty} '
+                # f'buyAvg={buy_avg} sellAvg={sell_avg} costPrice={cost_price} '
+                # f'entry_price={entry_price} exit_price={exit_price} quantity={quantity} '
+                # f'realized_pnl={realized_pnl}'
+            # )
         else:
             realized_pnl = 0.0
         symbol = str(
@@ -8858,7 +8880,7 @@ def _build_active_contracts_from_records(
                     'option': 'SPOT',
                     'entry_timestamp': '',
                 })
-                print(f'[SPOT SUBSCRIBE] underlying={underlying} token={spot_token}')
+                # print(f'[SPOT SUBSCRIBE] underlying={underlying} token={spot_token}')
             except Exception as exc:
                 log.warning('_build_active_contracts_from_records spot token error underlying=%s: %s', underlying, exc)
 
@@ -9070,11 +9092,11 @@ def _append_momentum_pending_to_contracts(
         if tok and tok not in existing_tokens:
             active_contracts.append(mc)
             existing_tokens.add(tok)
-            print(
-                f'[MOMENTUM PENDING SUBSCRIBE] leg={mc.get("leg_id")} '
-                f'token={tok} strike={mc.get("strike")} option={mc.get("option")} '
-                f'expiry={mc.get("expiry_date")}'
-            )
+            # print(
+                # f'[MOMENTUM PENDING SUBSCRIBE] leg={mc.get("leg_id")} '
+                # f'token={tok} strike={mc.get("strike")} option={mc.get("option")} '
+                # f'expiry={mc.get("expiry_date")}'
+            # )
     return active_contracts
 
 
@@ -9599,7 +9621,8 @@ def _process_backtest_trade_tick(
                     hit_trade_id, hit_ltp_snapshot, trade_mtm
     """
     if SHOW_PRINT_STATEMENT:
-        print("----------------------_process_backtest_trade_tick inside ---------------")
+        # print("----------------------_process_backtest_trade_tick inside ---------------")
+        pass
     trade_id     = str(trade.get('_id') or '')
     cfg          = trade.get('config') or {}
 
@@ -9677,9 +9700,15 @@ def _process_backtest_trade_tick(
                         if _tok:
                             _exit_dhan_token = _tok
                             _exit_ws_seg = str(_at.get('ws_segment') or _exit_ws_seg)
-                    # Subscribe token now so Dhan WS has it registered before price fetch
-                    from features.dhan_ticker import dhan_ticker_manager as _dtm  # type: ignore
-                    _dtm.subscribe_tokens([_exit_dhan_token], exchange=_exit_ws_seg)
+                    # Subscribe token now so Dhan WS has it registered before price fetch.
+                    # Central-tick mode: local dhan_ticker_manager is never started here,
+                    # so its subscribe_tokens() silently no-ops — route via the proxy.
+                    from features.broker_gateway import broker_ticker_manager as _btm_exit_sub  # type: ignore
+                    if _btm_exit_sub._central is not None:
+                        _btm_exit_sub.subscribe_tokens([_exit_dhan_token], exchange=_exit_ws_seg)
+                    else:
+                        from features.dhan_ticker import dhan_ticker_manager as _dtm  # type: ignore
+                        _dtm.subscribe_tokens([_exit_dhan_token], exchange=_exit_ws_seg)
                     # Patch leg token so _resolve_quote_first_option_price uses correct token
                     if _exit_dhan_token and _exit_dhan_token != leg_token_str:
                         leg = dict(leg)
@@ -9718,10 +9747,10 @@ def _process_backtest_trade_tick(
                 _bt_exit_vix = _v if _v > 0 else None
             except Exception:
                 pass
-            print(
-                f'[EXIT TIME] trade={trade_id} leg={leg_id} token={leg_token_str} '
-                f'exit_price={exit_price} exit_iv={_bt_exit_iv} mode={activation_mode}'
-            )
+            # print(
+                # f'[EXIT TIME] trade={trade_id} leg={leg_id} token={leg_token_str} '
+                # f'exit_price={exit_price} exit_iv={_bt_exit_iv} mode={activation_mode}'
+            # )
             close_leg_in_db(db, trade_id, leg_index, exit_price, 'exit_time', now_ts, leg_id=leg_id, activation_mode=activation_mode, exit_iv=_bt_exit_iv, exit_vix=_bt_exit_vix)
             actions_taken.append(f'{trade_id}/{leg_id}: force-exit at {exit_price} (exit_time)')
             try:
@@ -9895,10 +9924,10 @@ def _process_backtest_trade_tick(
         if sl_price and sl_price != stored_sl:
             update_leg_sl_in_db(db, trade_id, leg_index, sl_price, current_price, leg_id=leg_id)
             if stored_sl and sl_price != stored_sl:
-                print(
-                    f'[TRAIL SL CHANGED] trade={trade_id} leg={leg_id} '
-                    f'old_sl={stored_sl} new_sl={sl_price} ltp={current_price} ts={now_ts}'
-                )
+                # print(
+                    # f'[TRAIL SL CHANGED] trade={trade_id} leg={leg_id} '
+                    # f'old_sl={stored_sl} new_sl={sl_price} ltp={current_price} ts={now_ts}'
+                # )
                 record_trail_sl_changed(db._db, trade, leg, now_ts, stored_sl, sl_price, current_price, trail_config=trail_config)
                 rotate_trail_sl_record(
                     db._db, trade_id, leg_id,
@@ -10008,34 +10037,35 @@ def _process_backtest_trade_tick(
             overall_tgt_done=_ort_done,
         )
         if SHOW_PRINT_STATEMENT:
-            print('[OVERALL CHECK]', {
-                'mode': 'backtest', 'trade_id': trade_id,
-                'strategy_name': str(trade.get('name') or ''), 'timestamp': now_ts,
-                'current_mtm': round(current_trade_mtm, 2),
-                'overall_sl_type': osl_type, 'overall_sl_base': round(_safe_float(osl_val), 2),
-                'overall_sl_current': _effective_sl, 'overall_sl_reentry_type': _ore_type,
-                'overall_sl_reentry_done': _ore_done, 'overall_sl_reentry_count': _ore_count,
-                'overall_tgt_type': otgt_type, 'overall_tgt_base': round(_safe_float(otgt_val), 2),
-                'overall_tgt_current': _effective_tgt, 'overall_tgt_reentry_type': _ort_type,
-                'overall_tgt_reentry_done': _ort_done, 'overall_tgt_reentry_count': _ort_count,
-                'dynamic_sl_threshold': round(_safe_float(_dyn_sl), 2),
-            })
-            print('[OVERALL SL DEBUG]', {
-                'mode': 'backtest', 'trade_id': trade_id,
-                'strategy_name': str(trade.get('name') or ''), 'timestamp': now_ts,
-                'current_mtm': round(current_trade_mtm, 2),
-                'base_overall_sl': round(_safe_float(osl_val), 2),
-                'reentry_done': _ore_done, 'cycle_number': _ore_done + 1,
-                'cycle_overall_sl': round(_safe_float(_effective_sl), 2),
-                'dynamic_sl_threshold': round(_safe_float(_dyn_sl), 2),
-                'checked_stoploss': round(_safe_float(_dyn_sl or _effective_sl), 2),
-                'would_hit_cycle_sl': bool(_safe_float(_effective_sl) > 0 and current_trade_mtm <= -_safe_float(_effective_sl)),
-                'would_hit_dynamic_sl': bool(_dyn_sl > 0 and current_trade_mtm <= -_dyn_sl),
-                'skip_same_tick_overall': _skip_same_tick_overall,
-                'last_overall_event_at': _last_overall_event_at,
-                'last_overall_event_reason': _last_overall_event_reason,
-            })
+            # print('[OVERALL CHECK]', {
+                # 'mode': 'backtest', 'trade_id': trade_id,
+                # 'strategy_name': str(trade.get('name') or ''), 'timestamp': now_ts,
+                # 'current_mtm': round(current_trade_mtm, 2),
+                # 'overall_sl_type': osl_type, 'overall_sl_base': round(_safe_float(osl_val), 2),
+                # 'overall_sl_current': _effective_sl, 'overall_sl_reentry_type': _ore_type,
+                # 'overall_sl_reentry_done': _ore_done, 'overall_sl_reentry_count': _ore_count,
+                # 'overall_tgt_type': otgt_type, 'overall_tgt_base': round(_safe_float(otgt_val), 2),
+                # 'overall_tgt_current': _effective_tgt, 'overall_tgt_reentry_type': _ort_type,
+                # 'overall_tgt_reentry_done': _ort_done, 'overall_tgt_reentry_count': _ort_count,
+                # 'dynamic_sl_threshold': round(_safe_float(_dyn_sl), 2),
+            # })
+            # print('[OVERALL SL DEBUG]', {
+                # 'mode': 'backtest', 'trade_id': trade_id,
+                # 'strategy_name': str(trade.get('name') or ''), 'timestamp': now_ts,
+                # 'current_mtm': round(current_trade_mtm, 2),
+                # 'base_overall_sl': round(_safe_float(osl_val), 2),
+                # 'reentry_done': _ore_done, 'cycle_number': _ore_done + 1,
+                # 'cycle_overall_sl': round(_safe_float(_effective_sl), 2),
+                # 'dynamic_sl_threshold': round(_safe_float(_dyn_sl), 2),
+                # 'checked_stoploss': round(_safe_float(_dyn_sl or _effective_sl), 2),
+                # 'would_hit_cycle_sl': bool(_safe_float(_effective_sl) > 0 and current_trade_mtm <= -_safe_float(_effective_sl)),
+                # 'would_hit_dynamic_sl': bool(_dyn_sl > 0 and current_trade_mtm <= -_dyn_sl),
+                # 'skip_same_tick_overall': _skip_same_tick_overall,
+                # 'last_overall_event_at': _last_overall_event_at,
+                # 'last_overall_event_reason': _last_overall_event_reason,
+            # })
 
+            pass
         if _skip_same_tick_overall:
             actions_taken.append(f'{trade_id}: skipped same-tick overall recheck after {_last_overall_event_reason}')
             return {
@@ -10084,13 +10114,13 @@ def _process_backtest_trade_tick(
                 db._db['algo_trades'].update_one({'_id': trade_id}, {'$set': {'overall_sl_reentry_done': _ore_done + 1, 'peak_mtm': 0.0, 'current_overall_sl_threshold': _next_cycle_sl, 'last_overall_event_at': now_ts, 'last_overall_event_reason': 'overall_sl'}})
                 mark_execute_order_dirty_from_trade(trade)
                 _reentry_trade = db._db['algo_trades'].find_one({'_id': trade_id}) or trade
-                print('[OVERALL REENTRY PREPARE]', {'mode': 'backtest', 'trade_id': trade_id, 'reason': 'overall_sl', 'timestamp': now_ts, 'base_overall_sl': round(_safe_float(osl_val), 2), 'updated_reentry_done': _ore_done + 1, 'updated_cycle_number': _ore_done + 2, 'updated_overall_sl': round(_safe_float(_next_cycle_sl), 2), 'reentry_type': _ore_type})
+                # print('[OVERALL REENTRY PREPARE]', {'mode': 'backtest', 'trade_id': trade_id, 'reason': 'overall_sl', 'timestamp': now_ts, 'base_overall_sl': round(_safe_float(osl_val), 2), 'updated_reentry_done': _ore_done + 1, 'updated_cycle_number': _ore_done + 2, 'updated_overall_sl': round(_safe_float(_next_cycle_sl), 2), 'reentry_type': _ore_type})
                 _new_ids = _requeue_original_legs_bt(db, _reentry_trade, trade_id, strategy_cfg, now_ts, reentry_type=_ore_type)
                 if _new_ids:
                     _reentry_trade = db._db['algo_trades'].find_one({'_id': trade_id}) or _reentry_trade
                     _reentry_entries = _execute_backtest_entries(db, [_serialize_trade_record(_reentry_trade)], now_time, now_ts, market_cache=market_cache)
                     _sync_overall_strategy_feature_status(db, trade, now_ts, current_mtm=current_trade_mtm, overall_sl_done=_ore_done + 1, overall_tgt_done=_ort_done)
-                    print('[OVERALL REENTRY QUEUED]', {'mode': 'backtest', 'trade_id': trade_id, 'reason': 'overall_sl', 'reentry_type': _ore_type, 'reentry_done': _ore_done + 1, 'legs_queued': _new_ids, 'immediate_entries': len(_reentry_entries)})
+                    # print('[OVERALL REENTRY QUEUED]', {'mode': 'backtest', 'trade_id': trade_id, 'reason': 'overall_sl', 'reentry_type': _ore_type, 'reentry_done': _ore_done + 1, 'legs_queued': _new_ids, 'immediate_entries': len(_reentry_entries)})
                     mark_strategy_activity(trade, 'overall_reentry', {
                         'reason': 'overall_sl', 'reentry_type': _ore_type,
                         'reentry_done': _ore_done + 1, 'reentry_count': _ore_count,
@@ -10132,13 +10162,13 @@ def _process_backtest_trade_tick(
                 db._db['algo_trades'].update_one({'_id': trade_id}, {'$set': {'overall_tgt_reentry_done': _ort_done + 1, 'peak_mtm': 0.0, 'current_overall_sl_threshold': _reset_sl_threshold, 'last_overall_event_at': now_ts, 'last_overall_event_reason': 'overall_target'}})
                 mark_execute_order_dirty_from_trade(trade)
                 _reentry_trade = db._db['algo_trades'].find_one({'_id': trade_id}) or trade
-                print('[OVERALL REENTRY PREPARE]', {'mode': 'backtest', 'trade_id': trade_id, 'reason': 'overall_target', 'timestamp': now_ts, 'updated_reentry_done': _ort_done + 1, 'reentry_type': _ort_type})
+                # print('[OVERALL REENTRY PREPARE]', {'mode': 'backtest', 'trade_id': trade_id, 'reason': 'overall_target', 'timestamp': now_ts, 'updated_reentry_done': _ort_done + 1, 'reentry_type': _ort_type})
                 _new_ids = _requeue_original_legs_bt(db, _reentry_trade, trade_id, strategy_cfg, now_ts, reentry_type=_ort_type)
                 if _new_ids:
                     _reentry_trade = db._db['algo_trades'].find_one({'_id': trade_id}) or _reentry_trade
                     _reentry_entries = _execute_backtest_entries(db, [_serialize_trade_record(_reentry_trade)], now_time, now_ts, market_cache=market_cache)
                     _sync_overall_strategy_feature_status(db, trade, now_ts, current_mtm=current_trade_mtm, overall_sl_done=_ore_done, overall_tgt_done=_ort_done + 1)
-                    print('[OVERALL REENTRY QUEUED]', {'mode': 'backtest', 'trade_id': trade_id, 'reason': 'overall_target', 'reentry_type': _ort_type, 'reentry_done': _ort_done + 1, 'legs_queued': _new_ids, 'immediate_entries': len(_reentry_entries)})
+                    # print('[OVERALL REENTRY QUEUED]', {'mode': 'backtest', 'trade_id': trade_id, 'reason': 'overall_target', 'reentry_type': _ort_type, 'reentry_done': _ort_done + 1, 'legs_queued': _new_ids, 'immediate_entries': len(_reentry_entries)})
                     try:
                         from features.notification_manager import record_overall_reentry_queued
                         record_overall_reentry_queued(db._db, trade, now_ts, 'overall_target', _ort_type, _ort_count, _new_ids, completed_reentries=_ort_done + 1, next_cycle_number=_ort_done + 2, next_overall_sl_value=_effective_sl, next_overall_tgt_value=_resolve_next_overall_cycle_value(otgt_val, _ort_done))
@@ -10417,17 +10447,17 @@ def _process_broker_level_events(
 
         # ── Square-off helper ─────────────────────────────────────────────
         def _broker_square_off_all(reason: str, lock_floor: float = 0.0) -> None:
-            print(f'[BROKER {reason} - {_bkr}]', {'timestamp': now_ts, 'user_id': _uid, 'broker': _bkr, 'mode': _mode, 'broker_mtm': round(_group_mtm, 2), 'lock_floor': lock_floor or None, 'squaring_off_trades': [str(_t.get('_id') or '') for _t in _open_trades]})
+            # print(f'[BROKER {reason} - {_bkr}]', {'timestamp': now_ts, 'user_id': _uid, 'broker': _bkr, 'mode': _mode, 'broker_mtm': round(_group_mtm, 2), 'lock_floor': lock_floor or None, 'squaring_off_trades': [str(_t.get('_id') or '') for _t in _open_trades]})
             for _t in _open_trades:
                 _fresh = db._db['algo_trades'].find_one({'_id': _t['_id']}) or _t
                 _square_off_trade_like_manual(db, _fresh, exit_timestamp=now_ts)
-                print(f'  [BROKER {reason} - {_bkr}] trade={str(_t.get("_id") or "")[:16]} legs closed')
+                # print(f'  [BROKER {reason} - {_bkr}] trade={str(_t.get("_id") or "")[:16]} legs closed')
             try:
                 _bulk = db._db['algo_trades'].update_many(
                     {'broker': _bkr, 'user_id': _uid, 'activation_mode': _mode, 'active_on_server': True},
                     {'$set': {'active_on_server': False, 'status': 'StrategyStatus.SquaredOff', 'trade_status': 2}},
                 )
-                print(f'  [BROKER {reason} - {_bkr}] group close matched={_bulk.matched_count}')
+                # print(f'  [BROKER {reason} - {_bkr}] group close matched={_bulk.matched_count}')
             except Exception as _be:
                 log.warning('[BROKER %s] bulk close error: %s', reason, _be)
             try:
@@ -10453,7 +10483,7 @@ def _process_broker_level_events(
                         {'trade_id': {'$in': _broker_trade_ids}, 'enabled': True},
                         {'$set': {'enabled': False, 'status': 'disabled'}},
                     )
-                    print(f'  [BROKER {reason} - {_bkr}] disabled feature status rows matched={_fs_result.matched_count}')
+                    # print(f'  [BROKER {reason} - {_bkr}] disabled feature status rows matched={_fs_result.matched_count}')
             except Exception as _fse:
                 log.warning('[BROKER %s] disable feature status error: %s', reason, _fse)
             actions_taken.append(f'broker_{reason.lower().replace(" ","_")} broker={_bkr} mtm={round(_group_mtm,2)}')
@@ -10652,7 +10682,7 @@ def _backtest_minute_tick(
         _ltp_map: dict[str, float] = {item['leg_id']: item['ltp'] for item in _ltp_array}
 
         # ── Run all events (SL/TP/trail/overall/MTM) in ONE function ──────────
-        print("----------------------_process_backtest_trade_tick ---------------")
+        # print("----------------------_process_backtest_trade_tick ---------------")
         _tick_result = _process_backtest_trade_tick(
             db=db,
             trade=trade,
@@ -10798,15 +10828,15 @@ def _backtest_minute_tick(
             None,
         )
         if _same_tick_overall_trade:
-            print(f'[STRAT CHECK SKIPPED - {_s_bkr}]', {
-                'timestamp': now_ts,
-                'strat': _esid,
-                'mode': _s_mode,
-                'reason': 'same_tick_overall_event',
-                'trade_id': str((_same_tick_overall_trade or {}).get('_id') or ''),
-                'last_overall_event_at': str((_same_tick_overall_trade or {}).get('last_overall_event_at') or ''),
-                'last_overall_event_reason': str((_same_tick_overall_trade or {}).get('last_overall_event_reason') or ''),
-            })
+            # print(f'[STRAT CHECK SKIPPED - {_s_bkr}]', {
+                # 'timestamp': now_ts,
+                # 'strat': _esid,
+                # 'mode': _s_mode,
+                # 'reason': 'same_tick_overall_event',
+                # 'trade_id': str((_same_tick_overall_trade or {}).get('_id') or ''),
+                # 'last_overall_event_at': str((_same_tick_overall_trade or {}).get('last_overall_event_at') or ''),
+                # 'last_overall_event_reason': str((_same_tick_overall_trade or {}).get('last_overall_event_reason') or ''),
+            # })
             continue
 
         if not _sg_open_trd and _sg_closed == 0.0:
@@ -10875,26 +10905,26 @@ def _backtest_minute_tick(
         ) -> None:
             """Close all open trades for this strategy."""
             _strade_ids = [str(_st2.get('_id') or '') for _st2 in _sg_open_trd]
-            print(f'[STRAT {reason} - {_s_bkr}]', {
-                'timestamp':            now_ts,
-                'executed_strategy_id': _esid,
-                'user_id':              _s_uid,
-                'broker':               _s_bkr,
-                'mode':                 _s_mode,
-                'strat_mtm':            round(_sg_mtm, 2),
-                'lock_floor':           lock_floor if lock_floor else None,
-                'squaring_off_trades':  _strade_ids,
-            })
+            # print(f'[STRAT {reason} - {_s_bkr}]', {
+                # 'timestamp':            now_ts,
+                # 'executed_strategy_id': _esid,
+                # 'user_id':              _s_uid,
+                # 'broker':               _s_bkr,
+                # 'mode':                 _s_mode,
+                # 'strat_mtm':            round(_sg_mtm, 2),
+                # 'lock_floor':           lock_floor if lock_floor else None,
+                # 'squaring_off_trades':  _strade_ids,
+            # })
             for _st2 in _sg_open_trd:
                 _sfresh = db._db['algo_trades'].find_one({'_id': _st2['_id']}) or _st2
                 _square_off_trade_like_manual(db, _sfresh, exit_timestamp=now_ts)
-                print(f'  [STRAT {reason} - {_s_bkr}] trade={str(_st2.get("_id") or "")[:16]} legs closed')
+                # print(f'  [STRAT {reason} - {_s_bkr}] trade={str(_st2.get("_id") or "")[:16]} legs closed')
             try:
                 _sbulk = db._db['algo_trades'].update_many(
                     {'executed_strategy_id': _esid, 'activation_mode': _s_mode, 'active_on_server': True},
                     {'$set': {'active_on_server': False, 'status': 'StrategyStatus.SquaredOff', 'trade_status': 2}},
                 )
-                print(f'  [STRAT {reason} - {_s_bkr}] group close matched={_sbulk.matched_count} modified={_sbulk.modified_count}')
+                # print(f'  [STRAT {reason} - {_s_bkr}] group close matched={_sbulk.matched_count} modified={_sbulk.modified_count}')
             except Exception as _sbe:
                 log.warning('[STRAT %s] bulk close error: %s', reason, _sbe)
             for _st2 in _sgroup:
@@ -10922,11 +10952,11 @@ def _backtest_minute_tick(
                         'strat_sl_peak_mtm':     0.0,
                         'strat_effective_sl':    _ssl_val,
                     })
-                    print(f'[STRAT SL TRAIL RESET - {_s_bkr}]', {
-                        'timestamp': now_ts, 'strat': _esid,
-                        'reason': 'settings changed or new run date',
-                        'old_sig': _stored_st_sig, 'new_sig': _st_sig,
-                    })
+                    # print(f'[STRAT SL TRAIL RESET - {_s_bkr}]', {
+                        # 'timestamp': now_ts, 'strat': _esid,
+                        # 'reason': 'settings changed or new run date',
+                        # 'old_sig': _stored_st_sig, 'new_sig': _st_sig,
+                    # })
                 else:
                     _st_peak_mtm = _safe_float(_sstate_doc.get('strat_sl_peak_mtm') or 0)
                 _stsl_upd: dict = {}
@@ -10939,52 +10969,52 @@ def _backtest_minute_tick(
                 _s_effective_sl = min(_new_eff_s, _prev_eff_s)
                 if _s_effective_sl < _prev_eff_s:
                     _stsl_upd['strat_effective_sl'] = _s_effective_sl
-                    print(f'[STRAT SL TRAIL UPDATE - {_s_bkr}]', {
-                        'timestamp':    now_ts, 'strat': _esid,
-                        'strat_mtm':    round(_sg_mtm, 2),
-                        'original_sl':  _ssl_val,
-                        'old_eff_sl':   _prev_eff_s,
-                        'new_eff_sl':   _s_effective_sl,
-                        'sl_peak_mtm':  _st_peak_mtm,
-                        'trail_steps':  _st_steps,
-                        'trail_every':  _st_every,
-                        'trail_by':     _st_by,
-                    })
+                    # print(f'[STRAT SL TRAIL UPDATE - {_s_bkr}]', {
+                        # 'timestamp':    now_ts, 'strat': _esid,
+                        # 'strat_mtm':    round(_sg_mtm, 2),
+                        # 'original_sl':  _ssl_val,
+                        # 'old_eff_sl':   _prev_eff_s,
+                        # 'new_eff_sl':   _s_effective_sl,
+                        # 'sl_peak_mtm':  _st_peak_mtm,
+                        # 'trail_steps':  _st_steps,
+                        # 'trail_every':  _st_every,
+                        # 'trail_by':     _st_by,
+                    # })
                 _sstate_upd.update(_stsl_upd)
-                print(f'[STRAT SL TRAIL CHECK - {_s_bkr}]', {
-                    'timestamp':    now_ts, 'strat': _esid,
-                    'strat_mtm':    round(_sg_mtm, 2),
-                    'original_sl':  _ssl_val,
-                    'effective_sl': _s_effective_sl,
-                    'sl_peak_mtm':  _st_peak_mtm,
-                    'trail_steps':  _st_steps,
-                    'trail_every':  _st_every,
-                    'trail_by':     _st_by,
-                })
+                # print(f'[STRAT SL TRAIL CHECK - {_s_bkr}]', {
+                    # 'timestamp':    now_ts, 'strat': _esid,
+                    # 'strat_mtm':    round(_sg_mtm, 2),
+                    # 'original_sl':  _ssl_val,
+                    # 'effective_sl': _s_effective_sl,
+                    # 'sl_peak_mtm':  _st_peak_mtm,
+                    # 'trail_steps':  _st_steps,
+                    # 'trail_every':  _st_every,
+                    # 'trail_by':     _st_by,
+                # })
 
         _ssl_rem     = round(_sg_mtm + float(_s_effective_sl or 0), 2) if _s_effective_sl else None
         _stgt_rem    = round(float(_stgt_val or 0) - _sg_mtm, 2) if _stgt_val else None
         _ssl_status  = 'HIT' if (_s_effective_sl and _sg_mtm <= -float(_s_effective_sl)) else 'active'
         _stgt_status = 'HIT' if (_stgt_val and _sg_mtm >= float(_stgt_val)) else 'active'
-        print(f'[STRAT SL/TGT CHECK - {_s_bkr}]', {
-            'timestamp':     now_ts,
-            'strat':         _esid,
-            'user_id':       _s_uid,
-            'mode':          _s_mode,
-            'open_mtm':      round(_sg_open_mtm, 2),
-            'closed_mtm':    round(_sg_closed, 2),
-            'strat_mtm':     round(_sg_mtm, 2),
-            'strat_sl':      _s_effective_sl,
-            'runtime_current_overall_sl_threshold': _runtime_strat_sl or None,
-            'original_sl':   _ssl_val if _s_effective_sl != _ssl_val else None,
-            'sl_remaining':  _ssl_rem,
-            'sl_status':     _ssl_status,
-            'strat_target':  _stgt_val,
-            'tgt_remaining': _stgt_rem,
-            'tgt_status':    _stgt_status,
-            'open_trades':   len(_sg_open_trd),
-            'total_trades':  len(_all_strat_trades),
-        })
+        # print(f'[STRAT SL/TGT CHECK - {_s_bkr}]', {
+            # 'timestamp':     now_ts,
+            # 'strat':         _esid,
+            # 'user_id':       _s_uid,
+            # 'mode':          _s_mode,
+            # 'open_mtm':      round(_sg_open_mtm, 2),
+            # 'closed_mtm':    round(_sg_closed, 2),
+            # 'strat_mtm':     round(_sg_mtm, 2),
+            # 'strat_sl':      _s_effective_sl,
+            # 'runtime_current_overall_sl_threshold': _runtime_strat_sl or None,
+            # 'original_sl':   _ssl_val if _s_effective_sl != _ssl_val else None,
+            # 'sl_remaining':  _ssl_rem,
+            # 'sl_status':     _ssl_status,
+            # 'strat_target':  _stgt_val,
+            # 'tgt_remaining': _stgt_rem,
+            # 'tgt_status':    _stgt_status,
+            # 'open_trades':   len(_sg_open_trd),
+            # 'total_trades':  len(_all_strat_trades),
+        # })
 
         # ── 1. StopLoss hit ───────────────────────────────────────────────
         if _s_effective_sl and _sg_mtm <= -float(_s_effective_sl):
@@ -11029,12 +11059,12 @@ def _backtest_minute_tick(
                 _s_current_lock_floor = _safe_float(_sstate_doc.get('strat_current_lock_floor') or 0)
                 _s_lock_peak_mtm      = _safe_float(_sstate_doc.get('strat_lock_peak_mtm') or 0)
                 _sstate_upd['strat_lock_settings_sig'] = _s_lock_sig
-                print(f'[STRAT LOCK SIG UPDATED - ACTIVATION PRESERVED - {_s_bkr}]', {
-                    'timestamp':  now_ts, 'strat': _esid,
-                    'reason':     'settings changed but lock already activated — not resetting',
-                    'lock_floor': _s_current_lock_floor,
-                    'old_sig':    _s_stored_lock_sig, 'new_sig': _s_lock_sig,
-                })
+                # print(f'[STRAT LOCK SIG UPDATED - ACTIVATION PRESERVED - {_s_bkr}]', {
+                    # 'timestamp':  now_ts, 'strat': _esid,
+                    # 'reason':     'settings changed but lock already activated — not resetting',
+                    # 'lock_floor': _s_current_lock_floor,
+                    # 'old_sig':    _s_stored_lock_sig, 'new_sig': _s_lock_sig,
+                # })
             else:
                 # Lock not yet activated — safe to reset for new config
                 _s_lock_activated     = False
@@ -11046,11 +11076,11 @@ def _backtest_minute_tick(
                     'strat_current_lock_floor': 0.0,
                     'strat_lock_peak_mtm':      0.0,
                 })
-                print(f'[STRAT LOCK STATE RESET - {_s_bkr}]', {
-                    'timestamp': now_ts, 'strat': _esid,
-                    'reason':    'settings changed or new run date',
-                    'old_sig':   _s_stored_lock_sig, 'new_sig': _s_lock_sig,
-                })
+                # print(f'[STRAT LOCK STATE RESET - {_s_bkr}]', {
+                    # 'timestamp': now_ts, 'strat': _esid,
+                    # 'reason':    'settings changed or new run date',
+                    # 'old_sig':   _s_stored_lock_sig, 'new_sig': _s_lock_sig,
+                # })
         else:
             _s_lock_activated     = _s_was_lock_activated
             _s_current_lock_floor = _safe_float(_sstate_doc.get('strat_current_lock_floor') or 0)
@@ -11081,27 +11111,28 @@ def _backtest_minute_tick(
                     'strat_lock_activated_at':   now_ts,
                     'strat_lock_activation_mtm': _sg_mtm,
                 })
-                print(f'[STRAT LOCK ACTIVATED - {_s_bkr}]', {
-                    'timestamp':         now_ts, 'strat': _esid,
-                    'mode':              _s_mode,
-                    'strat_mtm':         _sg_mtm,
-                    'profit_reaches':    _slat_instr_move,
-                    'lock_floor_set_to': _slat_sl_move,
-                    'trail_enabled':     _s_has_trail,
-                })
+                # print(f'[STRAT LOCK ACTIVATED - {_s_bkr}]', {
+                    # 'timestamp':         now_ts, 'strat': _esid,
+                    # 'mode':              _s_mode,
+                    # 'strat_mtm':         _sg_mtm,
+                    # 'profit_reaches':    _slat_instr_move,
+                    # 'lock_floor_set_to': _slat_sl_move,
+                    # 'trail_enabled':     _s_has_trail,
+                # })
             else:
-                print(f'[STRAT LOCK CHECK - {_s_bkr}]', {
-                    'timestamp':          now_ts, 'strat': _esid,
-                    'mode':               _s_mode,
-                    'strat_mtm':          round(_sg_mtm, 2),
-                    'lock_activated':     False,
-                    'activate_at':        _slat_instr_move,
-                    'lock_profit':        _slat_sl_move,
-                    'remaining_to_lock':  round(_slat_instr_move - _sg_mtm, 2),
-                    'trail_enabled':      _s_has_trail,
-                    'trail_every':        _slat_trail_every if _s_has_trail else None,
-                    'trail_by':           _slat_trail_by    if _s_has_trail else None,
-                })
+                # print(f'[STRAT LOCK CHECK - {_s_bkr}]', {
+                    # 'timestamp':          now_ts, 'strat': _esid,
+                    # 'mode':               _s_mode,
+                    # 'strat_mtm':          round(_sg_mtm, 2),
+                    # 'lock_activated':     False,
+                    # 'activate_at':        _slat_instr_move,
+                    # 'lock_profit':        _slat_sl_move,
+                    # 'remaining_to_lock':  round(_slat_instr_move - _sg_mtm, 2),
+                    # 'trail_enabled':      _s_has_trail,
+                    # 'trail_every':        _slat_trail_every if _s_has_trail else None,
+                    # 'trail_by':           _slat_trail_by    if _s_has_trail else None,
+                # })
+                pass
         else:
             # ── 3b. Update peak MTM ───────────────────────────────────────
             if _sg_mtm > _s_lock_peak_mtm:
@@ -11114,37 +11145,37 @@ def _backtest_minute_tick(
                 _s_steps        = int(_s_profit_above / _slat_trail_every) if _s_profit_above >= _slat_trail_every else 0
                 _s_new_floor    = round(_slat_sl_move + _s_steps * _slat_trail_by, 2)
                 if _s_new_floor > _s_current_lock_floor:
-                    print(f'[STRAT LOCK TRAIL UPDATE - {_s_bkr}]', {
-                        'timestamp':      now_ts, 'strat': _esid,
-                        'mode':           _s_mode,
-                        'strat_mtm':      _sg_mtm,
-                        'lock_peak_mtm':  _s_lock_peak_mtm,
-                        'old_lock_floor': _s_current_lock_floor,
-                        'new_lock_floor': _s_new_floor,
-                        'trail_steps':    _s_steps,
-                        'trail_every':    _slat_trail_every,
-                        'trail_by':       _slat_trail_by,
-                    })
+                    # print(f'[STRAT LOCK TRAIL UPDATE - {_s_bkr}]', {
+                        # 'timestamp':      now_ts, 'strat': _esid,
+                        # 'mode':           _s_mode,
+                        # 'strat_mtm':      _sg_mtm,
+                        # 'lock_peak_mtm':  _s_lock_peak_mtm,
+                        # 'old_lock_floor': _s_current_lock_floor,
+                        # 'new_lock_floor': _s_new_floor,
+                        # 'trail_steps':    _s_steps,
+                        # 'trail_every':    _slat_trail_every,
+                        # 'trail_by':       _slat_trail_by,
+                    # })
                     _s_current_lock_floor = _s_new_floor
                     _sstate_upd['strat_current_lock_floor'] = _s_new_floor
 
-            print(f'[STRAT LOCK CHECK - {_s_bkr}]', {
-                'timestamp':          now_ts, 'strat': _esid,
-                'mode':               _s_mode,
-                'strat_mtm':          round(_sg_mtm, 2),
-                'lock_activated':     _s_lock_activated,
-                'lock_floor':         _s_current_lock_floor,
-                'lock_peak_mtm':      _s_lock_peak_mtm,
-                'remaining_to_exit':  round(_sg_mtm - _s_current_lock_floor, 2),
-                'activate_at':        _slat_instr_move,
-                'lock_profit':        _slat_sl_move,
-                'trail_enabled':      _s_has_trail,
-                'trail_every':        _slat_trail_every if _s_has_trail else None,
-                'trail_by':           _slat_trail_by    if _s_has_trail else None,
-                'strat_sl':           _ssl_val,
-                'strat_target':       _stgt_val,
-                'settings_sig':       _s_lock_sig,
-            })
+            # print(f'[STRAT LOCK CHECK - {_s_bkr}]', {
+                # 'timestamp':          now_ts, 'strat': _esid,
+                # 'mode':               _s_mode,
+                # 'strat_mtm':          round(_sg_mtm, 2),
+                # 'lock_activated':     _s_lock_activated,
+                # 'lock_floor':         _s_current_lock_floor,
+                # 'lock_peak_mtm':      _s_lock_peak_mtm,
+                # 'remaining_to_exit':  round(_sg_mtm - _s_current_lock_floor, 2),
+                # 'activate_at':        _slat_instr_move,
+                # 'lock_profit':        _slat_sl_move,
+                # 'trail_enabled':      _s_has_trail,
+                # 'trail_every':        _slat_trail_every if _s_has_trail else None,
+                # 'trail_by':           _slat_trail_by    if _s_has_trail else None,
+                # 'strat_sl':           _ssl_val,
+                # 'strat_target':       _stgt_val,
+                # 'settings_sig':       _s_lock_sig,
+            # })
 
             # ── 3d. Exit when MTM drops below lock floor ──────────────────
             if _sg_mtm < _s_current_lock_floor:
@@ -11272,7 +11303,7 @@ def _live_minute_tick(db: MongoData, trade_date: str) -> dict:
             try:
                 _square_off_trade_like_manual(db, trade, exit_timestamp=now_ts)
                 _mark_trade_squared_off_at_exit_time(db, trade_id)
-                print(f'[EXIT TIME SQUAREOFF] trade={trade_id} exit_time={exit_time_hhmm}')
+                # print(f'[EXIT TIME SQUAREOFF] trade={trade_id} exit_time={exit_time_hhmm}')
                 actions_taken.append(f'{trade_id}: exit_time squareoff')
             except Exception as _sqoff_exc:
                 log.error('[EXIT TIME SQUAREOFF] trade=%s: %s', trade_id, _sqoff_exc)
@@ -11345,10 +11376,10 @@ def _live_minute_tick(db: MongoData, trade_date: str) -> dict:
                     _exit_time_chain_doc = get_latest_chain_doc(chain_col, underlying, expiry_date, strike, option_type, trade_date)
                     exit_price = _safe_float(_exit_time_chain_doc.get('close'), leg.get('last_saw_price', 0.0))
 
-                print(
-                    f'[EXIT TIME] trade={trade_id} leg={leg_id} token={leg_token} '
-                    f'exit_price={exit_price} exit_time={exit_time_hhmm} now={now_time}'
-                )
+                # print(
+                    # f'[EXIT TIME] trade={trade_id} leg={leg_id} token={leg_token} '
+                    # f'exit_price={exit_price} exit_time={exit_time_hhmm} now={now_time}'
+                # )
                 # Live mode: place broker exit order — do NOT close locally.
                 # Close only when broker fill postback arrives → _sync_live_exit_fill.
                 try:
@@ -11358,7 +11389,8 @@ def _live_minute_tick(db: MongoData, trade_date: str) -> dict:
                         place_live_exit_order as _place_etime_order,
                     )
                     if _get_etime_orders(db, trade_id, leg_id):
-                        print(f'[EXIT TIME SKIP] trade={trade_id} leg={leg_id} broker_exit_order_already_open')
+                        # print(f'[EXIT TIME SKIP] trade={trade_id} leg={leg_id} broker_exit_order_already_open')
+                        pass
                     else:
                         _etime_symbol = str(leg.get('symbol') or '')
                         _etime_qty = int(leg.get('quantity') or 0)
@@ -11478,10 +11510,10 @@ def _live_minute_tick(db: MongoData, trade_date: str) -> dict:
                 try:
                     from features.live_order_manager import has_open_exit_order as _has_sl_order
                     if _has_sl_order(db, trade_id, leg_id, 'stoploss'):
-                        print(
-                            f'[LIVE SL SKIP LOCAL CLOSE] trade={trade_id} leg={leg_id} '
-                            f'ltp={current_price} sl={sl_price} broker_order_pending'
-                        )
+                        # print(
+                            # f'[LIVE SL SKIP LOCAL CLOSE] trade={trade_id} leg={leg_id} '
+                            # f'ltp={current_price} sl={sl_price} broker_order_pending'
+                        # )
                         continue
                 except Exception:
                     pass
@@ -11533,10 +11565,10 @@ def _live_minute_tick(db: MongoData, trade_date: str) -> dict:
                 try:
                     from features.live_order_manager import has_open_exit_order as _has_tp_order
                     if _has_tp_order(db, trade_id, leg_id, 'target'):
-                        print(
-                            f'[LIVE TP SKIP LOCAL CLOSE] trade={trade_id} leg={leg_id} '
-                            f'ltp={current_price} tp={tp_price} broker_order_pending'
-                        )
+                        # print(
+                            # f'[LIVE TP SKIP LOCAL CLOSE] trade={trade_id} leg={leg_id} '
+                            # f'ltp={current_price} tp={tp_price} broker_order_pending'
+                        # )
                         continue
                 except Exception:
                     pass
@@ -11586,10 +11618,10 @@ def _live_minute_tick(db: MongoData, trade_date: str) -> dict:
             if sl_price and sl_price != stored_sl:
                 update_leg_sl_in_db(db, trade_id, leg_index, sl_price, current_price, leg_id=leg_id)
                 if stored_sl and sl_price != stored_sl:
-                    print(
-                        f'[TRAIL SL CHANGED] trade={trade_id} leg={leg_id} '
-                        f'old_sl={stored_sl} new_sl={sl_price} ltp={current_price} ts={now_ts}'
-                    )
+                    # print(
+                        # f'[TRAIL SL CHANGED] trade={trade_id} leg={leg_id} '
+                        # f'old_sl={stored_sl} new_sl={sl_price} ltp={current_price} ts={now_ts}'
+                    # )
                     record_trail_sl_changed(
                         db._db, trade, leg, now_ts, stored_sl, sl_price, current_price,
                         trail_config=trail_config,
@@ -11702,7 +11734,7 @@ def _live_minute_tick(db: MongoData, trade_date: str) -> dict:
                     _ep = _safe_float(_cdoc.get('close'), _leg.get('last_saw_price', 0.0))
                     # Live mode: place broker exit order — do NOT close locally.
                     if _get_rem_orders(db, trade_id, _leg_id):
-                        print(f'[CLOSE REMAINING SKIP] trade={trade_id} leg={_leg_id} reason={exit_reason} broker_exit_order_already_open')
+                        # print(f'[CLOSE REMAINING SKIP] trade={trade_id} leg={_leg_id} reason={exit_reason} broker_exit_order_already_open')
                         continue
                     _leg_cfg_rem = _resolve_leg_cfg(_leg_id, _leg, all_leg_configs)
                     _leg_for_rem = dict(_leg)
@@ -11805,50 +11837,50 @@ def _live_minute_tick(db: MongoData, trade_date: str) -> dict:
                 overall_sl_done=_ore_done,
                 overall_tgt_done=_ort_done,
             )
-            print(
-                '[OVERALL CHECK]',
-                {
-                    'mode': 'live',
-                    'trade_id': trade_id,
-                    'strategy_name': str(trade.get('name') or ''),
-                    'timestamp': now_ts,
-                    'current_mtm': round(current_trade_mtm, 2),
-                    'overall_sl_type': osl_type,
-                    'overall_sl_base': round(_safe_float(osl_val), 2),
-                    'overall_sl_current': _effective_sl,
-                    'overall_sl_reentry_type': _ore_type,
-                    'overall_sl_reentry_done': _ore_done,
-                    'overall_sl_reentry_count': _ore_count,
-                    'overall_tgt_type': otgt_type,
-                    'overall_tgt_base': round(_safe_float(otgt_val), 2),
-                    'overall_tgt_current': _effective_tgt,
-                    'overall_tgt_reentry_type': _ort_type,
-                    'overall_tgt_reentry_done': _ort_done,
-                    'overall_tgt_reentry_count': _ort_count,
-                    'dynamic_sl_threshold': round(_safe_float(_dyn_sl_threshold), 2),
-                },
-            )
-            print(
-                '[OVERALL SL DEBUG]',
-                {
-                    'mode': 'live',
-                    'trade_id': trade_id,
-                    'strategy_name': str(trade.get('name') or ''),
-                    'timestamp': now_ts,
-                    'current_mtm': round(current_trade_mtm, 2),
-                    'base_overall_sl': round(_safe_float(osl_val), 2),
-                    'reentry_done': _ore_done,
-                    'cycle_number': _ore_done + 1,
-                    'cycle_overall_sl': round(_safe_float(_effective_sl), 2),
-                    'dynamic_sl_threshold': round(_safe_float(_dyn_sl_threshold), 2),
-                    'checked_stoploss': round(_safe_float(_dyn_sl_threshold or _effective_sl), 2),
-                    'would_hit_cycle_sl': bool(_safe_float(_effective_sl) > 0 and current_trade_mtm <= -_safe_float(_effective_sl)),
-                    'would_hit_dynamic_sl': bool(_dyn_sl_threshold > 0 and current_trade_mtm <= -_dyn_sl_threshold),
-                    'skip_same_tick_overall': _skip_same_tick_overall,
-                    'last_overall_event_at': _last_overall_event_at,
-                    'last_overall_event_reason': _last_overall_event_reason,
-                },
-            )
+            # print(
+                # '[OVERALL CHECK]',
+                # {
+                    # 'mode': 'live',
+                    # 'trade_id': trade_id,
+                    # 'strategy_name': str(trade.get('name') or ''),
+                    # 'timestamp': now_ts,
+                    # 'current_mtm': round(current_trade_mtm, 2),
+                    # 'overall_sl_type': osl_type,
+                    # 'overall_sl_base': round(_safe_float(osl_val), 2),
+                    # 'overall_sl_current': _effective_sl,
+                    # 'overall_sl_reentry_type': _ore_type,
+                    # 'overall_sl_reentry_done': _ore_done,
+                    # 'overall_sl_reentry_count': _ore_count,
+                    # 'overall_tgt_type': otgt_type,
+                    # 'overall_tgt_base': round(_safe_float(otgt_val), 2),
+                    # 'overall_tgt_current': _effective_tgt,
+                    # 'overall_tgt_reentry_type': _ort_type,
+                    # 'overall_tgt_reentry_done': _ort_done,
+                    # 'overall_tgt_reentry_count': _ort_count,
+                    # 'dynamic_sl_threshold': round(_safe_float(_dyn_sl_threshold), 2),
+                # },
+            # )
+            # print(
+                # '[OVERALL SL DEBUG]',
+                # {
+                    # 'mode': 'live',
+                    # 'trade_id': trade_id,
+                    # 'strategy_name': str(trade.get('name') or ''),
+                    # 'timestamp': now_ts,
+                    # 'current_mtm': round(current_trade_mtm, 2),
+                    # 'base_overall_sl': round(_safe_float(osl_val), 2),
+                    # 'reentry_done': _ore_done,
+                    # 'cycle_number': _ore_done + 1,
+                    # 'cycle_overall_sl': round(_safe_float(_effective_sl), 2),
+                    # 'dynamic_sl_threshold': round(_safe_float(_dyn_sl_threshold), 2),
+                    # 'checked_stoploss': round(_safe_float(_dyn_sl_threshold or _effective_sl), 2),
+                    # 'would_hit_cycle_sl': bool(_safe_float(_effective_sl) > 0 and current_trade_mtm <= -_safe_float(_effective_sl)),
+                    # 'would_hit_dynamic_sl': bool(_dyn_sl_threshold > 0 and current_trade_mtm <= -_dyn_sl_threshold),
+                    # 'skip_same_tick_overall': _skip_same_tick_overall,
+                    # 'last_overall_event_at': _last_overall_event_at,
+                    # 'last_overall_event_reason': _last_overall_event_reason,
+                # },
+            # )
             if _skip_same_tick_overall:
                 actions_taken.append(
                     f'{trade_id}: skipped same-tick overall recheck after {_last_overall_event_reason}'
@@ -11926,21 +11958,21 @@ def _live_minute_tick(db: MongoData, trade_date: str) -> dict:
                         actions_taken.append(
                             f'{trade_id}: OverallReentrySL queued legs={_new_leg_ids}'
                         )
-                        print(
-                            '[OVERALL REENTRY QUEUED]',
-                            {
-                                'mode': 'live',
-                                'trade_id': trade_id,
-                                'reason': 'overall_sl',
-                                'reentry_type': _ore_type,
-                                'reentry_done': _ore_done + 1,
-                                'reentry_count': _ore_count,
-                                'next_cycle_number': _ore_done + 2,
-                                'next_overall_sl_value': _resolve_next_overall_cycle_value(osl_val, _ore_done),
-                                'next_overall_tgt_value': _effective_tgt,
-                                'legs_queued': _new_leg_ids,
-                            },
-                        )
+                        # print(
+                            # '[OVERALL REENTRY QUEUED]',
+                            # {
+                                # 'mode': 'live',
+                                # 'trade_id': trade_id,
+                                # 'reason': 'overall_sl',
+                                # 'reentry_type': _ore_type,
+                                # 'reentry_done': _ore_done + 1,
+                                # 'reentry_count': _ore_count,
+                                # 'next_cycle_number': _ore_done + 2,
+                                # 'next_overall_sl_value': _resolve_next_overall_cycle_value(osl_val, _ore_done),
+                                # 'next_overall_tgt_value': _effective_tgt,
+                                # 'legs_queued': _new_leg_ids,
+                            # },
+                        # )
                         try:
                             from features.notification_manager import record_overall_reentry_queued
                             record_overall_reentry_queued(
@@ -12037,21 +12069,21 @@ def _live_minute_tick(db: MongoData, trade_date: str) -> dict:
                         actions_taken.append(
                             f'{trade_id}: OverallReentryTgt queued legs={_new_leg_ids}'
                         )
-                        print(
-                            '[OVERALL REENTRY QUEUED]',
-                            {
-                                'mode': 'live',
-                                'trade_id': trade_id,
-                                'reason': 'overall_target',
-                                'reentry_type': _ort_type,
-                                'reentry_done': _ort_done + 1,
-                                'reentry_count': _ort_count,
-                                'next_cycle_number': _ort_done + 2,
-                                'next_overall_sl_value': _effective_sl,
-                                'next_overall_tgt_value': _resolve_next_overall_cycle_value(otgt_val, _ort_done),
-                                'legs_queued': _new_leg_ids,
-                            },
-                        )
+                        # print(
+                            # '[OVERALL REENTRY QUEUED]',
+                            # {
+                                # 'mode': 'live',
+                                # 'trade_id': trade_id,
+                                # 'reason': 'overall_target',
+                                # 'reentry_type': _ort_type,
+                                # 'reentry_done': _ort_done + 1,
+                                # 'reentry_count': _ort_count,
+                                # 'next_cycle_number': _ort_done + 2,
+                                # 'next_overall_sl_value': _effective_sl,
+                                # 'next_overall_tgt_value': _resolve_next_overall_cycle_value(otgt_val, _ort_done),
+                                # 'legs_queued': _new_leg_ids,
+                            # },
+                        # )
                         try:
                             from features.notification_manager import record_overall_reentry_queued
                             record_overall_reentry_queued(
@@ -12189,13 +12221,13 @@ def _sync_entered_legs_to_history(db: MongoData, records: list[dict]) -> list[di
                 except Exception as exc:
                     log.error('_sync_entered_legs_to_history pull dict leg error trade=%s leg=%s: %s', trade_id, leg_id_val, exc)
             if inserted and history_doc:
-                print(
-                    f'[HISTORY SYNC] trade={trade_id} '
-                    f'leg={history_doc["leg_id"]} '
-                    f'leg_type={leg.get("leg_type") or ""} '
-                    f'entry={history_doc["entry_timestamp"]} '
-                    f'history_id={history_doc["_id"]}'
-                )
+                # print(
+                    # f'[HISTORY SYNC] trade={trade_id} '
+                    # f'leg={history_doc["leg_id"]} '
+                    # f'leg_type={leg.get("leg_type") or ""} '
+                    # f'entry={history_doc["entry_timestamp"]} '
+                    # f'history_id={history_doc["_id"]}'
+                # )
                 synced.append({
                     'trade_id': trade_id,
                     'leg_id': history_doc['leg_id'],
@@ -12208,6 +12240,40 @@ def _sync_entered_legs_to_history(db: MongoData, records: list[dict]) -> list[di
 
 # ─── Backtest entry executor ──────────────────────────────────────────────────
 
+# Bounded worker count for parallel per-trade entry processing — mirrors
+# live_tick_dispatcher._MOMENTUM_BATCH_MAX_WORKERS exactly (same sizing
+# rationale: capped concurrent Mongo connections / broker order calls, not
+# unbounded one-thread-per-trade). Before this, N strategies sharing the same
+# entry_time were processed strictly one after another on the single live/
+# fast-forward/forward-test tick-worker thread — with N=1000 that turned a
+# millisecond-scale operation into a multi-second serial queue, and also
+# delayed SL/target checks for every other running trade on that same tick
+# (see live_tick_dispatcher._mode_worker_loop, which calls this then
+# broker_live_tick on the same thread).
+_ENTRY_BATCH_MAX_WORKERS = 90
+
+# Long-lived, lazily-created pool — reused across every tick and every
+# calling thread, instead of `with ThreadPoolExecutor(...)` spinning up and
+# tearing down 90 OS threads on every single tick (live/fast-forward tick
+# every ~250ms-1s). Thread creation/teardown is a real syscall cost; at
+# continuous tick rates that churn adds up to genuine CPU overhead for no
+# benefit, since the same bounded worker count is needed every time anyway.
+_entry_batch_pool: ThreadPoolExecutor | None = None
+_entry_batch_pool_lock = threading.Lock()
+
+
+def _get_entry_batch_pool() -> ThreadPoolExecutor:
+    global _entry_batch_pool
+    if _entry_batch_pool is None:
+        with _entry_batch_pool_lock:
+            if _entry_batch_pool is None:
+                _entry_batch_pool = ThreadPoolExecutor(
+                    max_workers=_ENTRY_BATCH_MAX_WORKERS,
+                    thread_name_prefix="entry_batch",
+                )
+    return _entry_batch_pool
+
+
 def _execute_backtest_entries(
     db: MongoData,
     records: list[dict],
@@ -12219,10 +12285,13 @@ def _execute_backtest_entries(
     For each strategy whose entry_time matches listen_time, ensure legs are
     queued and attempt to fill any pending (not yet entered) legs.
     Returns a list of dicts describing each entry action taken.
+
+    Processes the batch across a bounded worker pool instead of strictly one
+    trade after another, so many strategies sharing the same entry_time
+    aren't queued behind each other's Mongo writes / broker calls.
     """
     trade_date = listen_timestamp[:10] if listen_timestamp and len(listen_timestamp) >= 10 else ''
     chain_col = db._db[OPTION_CHAIN_COLLECTION]
-    entries_executed: list[dict] = []
 
     def _extract_time_hhmmss(value: Any) -> str:
         raw = str(value or '').strip()
@@ -12239,12 +12308,64 @@ def _execute_backtest_entries(
         f"{listen_time_hhmm}:00" if listen_time_hhmm else ''
     )
 
-    for record in (records or []):
+    records = records or []
+    if len(records) <= 1:
+        # Skip thread-pool overhead for the common single-trade case.
+        if not records:
+            return []
+        return _process_one_entry_record(
+            db, records[0], trade_date, chain_col,
+            listen_time_hhmm, listen_time_hhmmss, listen_timestamp, market_cache,
+        )
+
+    entries_executed: list[dict] = []
+    pool = _get_entry_batch_pool()
+    futures = [
+        pool.submit(
+            _process_one_entry_record,
+            db, record, trade_date, chain_col,
+            listen_time_hhmm, listen_time_hhmmss, listen_timestamp, market_cache,
+        )
+        for record in records
+    ]
+    for future in futures:
+        entries_executed.extend(future.result())  # exceptions isolated inside the helper
+    return entries_executed
+
+
+def _process_one_entry_record(
+    db: MongoData,
+    record: dict,
+    trade_date: str,
+    chain_col,
+    listen_time_hhmm: str,
+    listen_time_hhmmss: str,
+    listen_timestamp: str,
+    market_cache: dict | None,
+) -> list[dict]:
+    """
+    One trade's worth of entry processing — isolated so a single trade's
+    exception (bad config, transient DB hiccup, etc.) can't abort entry
+    processing for every other trade in the same batch/tick.
+    """
+    entries_executed: list[dict] = []
+
+    def _extract_time_hhmmss(value: Any) -> str:
+        raw = str(value or '').strip()
+        if not raw:
+            return ''
+        if 'T' in raw:
+            raw = raw.split('T', 1)[1]
+        elif ' ' in raw:
+            raw = raw.split(' ', 1)[1]
+        return raw[:8]
+
+    try:
         record_entry_time = _extract_hhmm(record.get('entry_time') or '')
         record_entry_time_hhmmss = _extract_time_hhmmss(record.get('entry_time') or '')
         trade_id = str(record.get('_id') or '')
         if not trade_id:
-            continue
+            return entries_executed
 
         if record_entry_time_hhmmss and len(record_entry_time_hhmmss) >= 8 and listen_time_hhmmss:
             entry_time_match = (record_entry_time_hhmmss == listen_time_hhmmss)
@@ -12270,71 +12391,42 @@ def _execute_backtest_entries(
             except Exception:
                 already_entered = True  # safe: don't double-enter on error
             if already_entered:
-                continue
+                return entries_executed
             # No legs entered yet but listen_time > entry_time → instant catch-up entry
             catch_up = True
         else:
             catch_up = False
 
         if not entry_time_match and not catch_up:
-            continue
+            return entries_executed
 
-        print(
-            f'[BACKTEST ENTRY TRIGGER] trade_id={trade_id} '
-            f'group_name={record.get("group_name") or ""} '
-            f'strategy_name={record.get("name") or ""} '
-            f'entry_time={(record_entry_time_hhmmss or record_entry_time or "--:--")} '
-            f'listen_time={(listen_time_hhmmss or listen_time_hhmm)} '
-            f'triggering_previous_entry_execution=true'
-            + (' catch_up=true' if catch_up else '')
-        )
+        # print(
+            # f'[BACKTEST ENTRY TRIGGER] trade_id={trade_id} '
+            # f'group_name={record.get("group_name") or ""} '
+            # f'strategy_name={record.get("name") or ""} '
+            # f'entry_time={(record_entry_time_hhmmss or record_entry_time or "--:--")} '
+            # f'listen_time={(listen_time_hhmmss or listen_time_hhmm)} '
+            # f'triggering_previous_entry_execution=true'
+            # + (' catch_up=true' if catch_up else '')
+        # )
 
         # Re-fetch latest trade state from DB
         trade = db._db['algo_trades'].find_one({'_id': trade_id})
         if not trade:
-            continue
+            return entries_executed
 
         # Ensure original legs exist in DB
         created, trade = _queue_original_legs_if_needed(db, trade, listen_timestamp)
         if created:
-            print(
-                f'[BACKTEST ENTRY] trade_id={trade_id} '
-                f'strategy={record.get("name") or ""} '
-                f'entry_time={(record_entry_time_hhmmss or record_entry_time or "--:--")} '
-                'original_legs_queued=true'
-            )
+            # print(
+                # f'[BACKTEST ENTRY] trade_id={trade_id} '
+                # f'strategy={record.get("name") or ""} '
+                # f'entry_time={(record_entry_time_hhmmss or record_entry_time or "--:--")} '
+                # 'original_legs_queued=true'
+            # )
 
+            pass
         underlying = str((trade.get('config') or {}).get('Ticker') or trade.get('ticker') or '')
-        preview_listen_time = record_entry_time or listen_time_hhmm
-        preview_snapshots = build_entry_spot_snapshots(
-            db,
-            [record],
-            preview_listen_time,
-            listen_timestamp,
-            market_cache=market_cache,
-        )
-        for snapshot in preview_snapshots:
-            print(
-                '[BACKTEST ENTRY SNAPSHOT] '
-                f'trade_id={trade_id} '
-                f'strategy_name={snapshot.get("strategy_name") or ""} '
-                f'underlying={snapshot.get("underlying") or ""} '
-                f'spot_price={snapshot.get("spot_price") or 0} '
-                f'atm_price={snapshot.get("atm_price") or 0}'
-            )
-            for option_chain in snapshot.get('option_chain') or []:
-                print(
-                    '[BACKTEST ENTRY SNAPSHOT] '
-                    f'leg_id={option_chain.get("leg_id") or ""} '
-                    f'position={option_chain.get("position") or ""} '
-                    f'expiry_kind={option_chain.get("expiry_kind") or ""} '
-                    f'expiry={option_chain.get("expiry") or ""} '
-                    f'option_type={option_chain.get("option_type") or ""} '
-                    f'strike={option_chain.get("strike") or 0} '
-                    f'close={option_chain.get("close") or 0} '
-                    f'timestamp={option_chain.get("timestamp") or ""}'
-                )
-
         try:
             lot_size = db.get_lot_size(trade_date, underlying)
         except Exception:
@@ -12367,94 +12459,6 @@ def _execute_backtest_entries(
                     continue
                 legs.append(pending_leg)
         if _trade_activation_mode in {'live', 'fast-forward', 'forward-test'}:
-            print(
-                f'[ENTRY STATE] trade_id={trade_id} '
-                f'strategy={record.get("name") or ""} '
-                f'mode={_trade_activation_mode} '
-                f'state=strict_mode_entry_path_started '
-                f'listen_timestamp={listen_timestamp}'
-            )
-            try:
-                from features.live_option_chain import fetch_full_chain  # type: ignore
-                all_leg_configs = resolve_trade_leg_configs(trade)
-                printed_expiries: set[str] = set()
-                for leg in legs:
-                    leg_id = str(leg.get('id') or '').strip()
-                    leg_cfg = resolve_leg_cfg(leg_id, leg, all_leg_configs)
-                    option_type = str(leg.get('option') or leg_cfg.get('OptionType') or '').strip()
-                    print(
-                        f'[ENTRY STATE] trade_id={trade_id} '
-                        f'leg_id={leg_id or "-"} '
-                        f'state=leg_preview_started '
-                        f'underlying={underlying or "-"} '
-                        f'option_type={option_type or "-"}'
-                    )
-                    live_spot_price = get_spot_at_time(db, underlying, listen_timestamp, None)
-                    print(
-                        f'[ENTRY STATE] trade_id={trade_id} '
-                        f'leg_id={leg_id or "-"} '
-                        f'state=spot_resolved '
-                        f'spot_price={live_spot_price}'
-                    )
-                    if live_spot_price <= 0:
-                        print(
-                            f'[ENTRY STATE] trade_id={trade_id} '
-                            f'leg_id={leg_id or "-"} '
-                            f'state=spot_missing '
-                            f'reason=spot_price_zero_or_unavailable'
-                        )
-                        continue
-                    expiry = resolve_leg_expiry(db, leg_cfg, underlying, listen_timestamp, None)
-                    print(
-                        f'[ENTRY STATE] trade_id={trade_id} '
-                        f'leg_id={leg_id or "-"} '
-                        f'state=expiry_resolved '
-                        f'expiry={expiry or "-"}'
-                    )
-                    if not expiry:
-                        print(
-                            f'[ENTRY STATE] trade_id={trade_id} '
-                            f'leg_id={leg_id or "-"} '
-                            f'state=expiry_missing '
-                            f'reason=no_active_expiry_found'
-                        )
-                        continue
-                    if expiry in printed_expiries:
-                        print(
-                            f'[ENTRY STATE] trade_id={trade_id} '
-                            f'leg_id={leg_id or "-"} '
-                            f'state=full_chain_reuse '
-                            f'expiry={expiry}'
-                        )
-                        continue
-                    printed_expiries.add(expiry)
-                    print(
-                        f'[ENTRY STATE] trade_id={trade_id} '
-                        f'leg_id={leg_id or "-"} '
-                        f'state=full_chain_fetch_start '
-                        f'underlying={underlying or "-"} '
-                        f'expiry={expiry} '
-                        f'spot_price={live_spot_price}'
-                    )
-                    chain = fetch_full_chain(db, underlying, expiry, live_spot_price, leg_id=leg_id)
-                    ce_count = len((chain or {}).get('CE') or [])
-                    pe_count = len((chain or {}).get('PE') or [])
-                    print(
-                        f'[ENTRY STATE] trade_id={trade_id} '
-                        f'leg_id={leg_id or "-"} '
-                        f'state=full_chain_fetch_done '
-                        f'expiry={expiry} '
-                        f'ce_count={ce_count} '
-                        f'pe_count={pe_count}'
-                    )
-            except Exception as strict_chain_exc:
-                print(
-                    f'[ENTRY STATE] trade_id={trade_id} '
-                    f'strategy={record.get("name") or ""} '
-                    f'mode={_trade_activation_mode} '
-                    f'state=full_chain_fetch_error '
-                    f'error={strict_chain_exc}'
-                )
             strict_ctx = TickContext(
                 db=db,
                 trade_date=trade_date,
@@ -12462,13 +12466,13 @@ def _execute_backtest_entries(
                 activation_mode=_trade_activation_mode,
                 market_cache=None,
             )
-            print(
-                f'[ENTRY STATE] trade_id={trade_id} '
-                f'strategy={record.get("name") or ""} '
-                f'mode={_trade_activation_mode} '
-                f'state=pending_feature_leg_processor_start '
-                f'listen_timestamp={listen_timestamp}'
-            )
+            # print(
+                # f'[ENTRY STATE] trade_id={trade_id} '
+                # f'strategy={record.get("name") or ""} '
+                # f'mode={_trade_activation_mode} '
+                # f'state=pending_feature_leg_processor_start '
+                # f'listen_timestamp={listen_timestamp}'
+            # )
             entered_feature_leg_ids = _process_momentum_pending_feature_legs(
                 db,
                 trade,
@@ -12481,13 +12485,13 @@ def _execute_backtest_entries(
                 activation_mode=_trade_activation_mode,
             )
             if entered_feature_leg_ids:
-                print(
-                    f'[ENTRY STATE] trade_id={trade_id} '
-                    f'strategy={record.get("name") or ""} '
-                    f'mode={_trade_activation_mode} '
-                    f'state=pending_feature_leg_processor_done '
-                    f'entered_ids={entered_feature_leg_ids}'
-                )
+                # print(
+                    # f'[ENTRY STATE] trade_id={trade_id} '
+                    # f'strategy={record.get("name") or ""} '
+                    # f'mode={_trade_activation_mode} '
+                    # f'state=pending_feature_leg_processor_done '
+                    # f'entered_ids={entered_feature_leg_ids}'
+                # )
                 refreshed_trade = db._db['algo_trades'].find_one({'_id': trade_id}) or trade
                 for strict_leg_id in entered_feature_leg_ids:
                     entries_executed.append({
@@ -12502,41 +12506,41 @@ def _execute_backtest_entries(
                         'listen_timestamp': listen_timestamp,
                     })
                 _sync_entered_legs_to_history(db, [refreshed_trade])
-                continue
-            print(
-                f'[ENTRY STATE] trade_id={trade_id} '
-                f'strategy={record.get("name") or ""} '
-                f'mode={_trade_activation_mode} '
-                f'state=pending_feature_leg_processor_done '
-                f'entered_ids=[]'
-            )
-            print(
-                f'[ENTRY STATE] trade_id={trade_id} '
-                f'strategy={record.get("name") or ""} '
-                f'mode={_trade_activation_mode} '
-                f'state=core_process_pending_entries_start '
-                f'listen_timestamp={listen_timestamp}'
-            )
+                return entries_executed
+            # print(
+                # f'[ENTRY STATE] trade_id={trade_id} '
+                # f'strategy={record.get("name") or ""} '
+                # f'mode={_trade_activation_mode} '
+                # f'state=pending_feature_leg_processor_done '
+                # f'entered_ids=[]'
+            # )
+            # print(
+                # f'[ENTRY STATE] trade_id={trade_id} '
+                # f'strategy={record.get("name") or ""} '
+                # f'mode={_trade_activation_mode} '
+                # f'state=core_process_pending_entries_start '
+                # f'listen_timestamp={listen_timestamp}'
+            # )
             strict_entries = core_process_pending_entries(strict_ctx, [trade])
             if strict_entries:
-                print(
-                    f'[ENTRY STATE] trade_id={trade_id} '
-                    f'strategy={record.get("name") or ""} '
-                    f'mode={_trade_activation_mode} '
-                    f'state=core_process_pending_entries_done '
-                    f'entries={len(strict_entries)}'
-                )
+                # print(
+                    # f'[ENTRY STATE] trade_id={trade_id} '
+                    # f'strategy={record.get("name") or ""} '
+                    # f'mode={_trade_activation_mode} '
+                    # f'state=core_process_pending_entries_done '
+                    # f'entries={len(strict_entries)}'
+                # )
                 for strict_entry in strict_entries:
                     strict_leg_id = str(strict_entry.get('leg_id') or '')
-                    print(
-                        f'[BACKTEST ENTRY] trade_id={trade_id} '
-                        f'strategy={record.get("name") or ""} '
-                        f'entry_time={(record_entry_time_hhmmss or record_entry_time or "--:--")} '
-                        f'leg_id={strict_leg_id or "-"} '
-                        f'entered=True '
-                        f'reason=core_process_pending_entries '
-                        f'listen_time={(listen_time_hhmmss or listen_time_hhmm)}'
-                    )
+                    # print(
+                        # f'[BACKTEST ENTRY] trade_id={trade_id} '
+                        # f'strategy={record.get("name") or ""} '
+                        # f'entry_time={(record_entry_time_hhmmss or record_entry_time or "--:--")} '
+                        # f'leg_id={strict_leg_id or "-"} '
+                        # f'entered=True '
+                        # f'reason=core_process_pending_entries '
+                        # f'listen_time={(listen_time_hhmmss or listen_time_hhmm)}'
+                    # )
                     entries_executed.append({
                         'trade_id': trade_id,
                         'strategy_name': record.get('name') or '',
@@ -12556,21 +12560,22 @@ def _execute_backtest_entries(
                         'symbol': strict_entry.get('symbol'),
                     })
             else:
-                print(
-                    f'[BACKTEST ENTRY] trade_id={trade_id} '
-                    f'strategy={record.get("name") or ""} '
-                    f'entry_time={(record_entry_time_hhmmss or record_entry_time or "--:--")} '
-                    f'entered=False reason=no_pending_entries_resolved '
-                    f'listen_time={(listen_time_hhmmss or listen_time_hhmm)}'
-                )
-                print(
-                    f'[ENTRY STATE] trade_id={trade_id} '
-                    f'strategy={record.get("name") or ""} '
-                    f'mode={_trade_activation_mode} '
-                    f'state=core_process_pending_entries_done '
-                    f'entries=0'
-                )
-            continue
+                # print(
+                    # f'[BACKTEST ENTRY] trade_id={trade_id} '
+                    # f'strategy={record.get("name") or ""} '
+                    # f'entry_time={(record_entry_time_hhmmss or record_entry_time or "--:--")} '
+                    # f'entered=False reason=no_pending_entries_resolved '
+                    # f'listen_time={(listen_time_hhmmss or listen_time_hhmm)}'
+                # )
+                # print(
+                    # f'[ENTRY STATE] trade_id={trade_id} '
+                    # f'strategy={record.get("name") or ""} '
+                    # f'mode={_trade_activation_mode} '
+                    # f'state=core_process_pending_entries_done '
+                    # f'entries=0'
+                # )
+                pass
+            return entries_executed
 
         for leg_index, leg in enumerate(legs):
             leg_status = int(leg.get('status') or 0)
@@ -12595,40 +12600,43 @@ def _execute_backtest_entries(
                 market_cache=market_cache,
             )
             leg_id = str(leg.get('id') or str(leg_index))
-            print(
-                f'[BACKTEST ENTRY] trade_id={trade_id} '
-                f'strategy={record.get("name") or ""} '
-                f'entry_time={(record_entry_time_hhmmss or record_entry_time or "--:--")} '
-                f'leg_id={leg_id} '
-                f'entered={entered} '
-                f'reason={reason or "-"} '
-                f'listen_time={(listen_time_hhmmss or listen_time_hhmm)}'
-            )
+            # print(
+                # f'[BACKTEST ENTRY] trade_id={trade_id} '
+                # f'strategy={record.get("name") or ""} '
+                # f'entry_time={(record_entry_time_hhmmss or record_entry_time or "--:--")} '
+                # f'leg_id={leg_id} '
+                # f'entered={entered} '
+                # f'reason={reason or "-"} '
+                # f'listen_time={(listen_time_hhmmss or listen_time_hhmm)}'
+            # )
             import json as _json
             underlying = str((trade.get('config') or {}).get('Ticker') or trade.get('ticker') or '')
             option_type = str(leg.get('option') or 'CE').split('.')[-1]
             activation_mode = str(trade.get('activation_mode') or '').strip()
             if not entered:
-                print(f'[ENTRY FAILED DEBUG] ── Failed Leg Object ──')
-                print(_json.dumps(leg, indent=2, default=str))
-                print(f'[ENTRY FAILED DEBUG] ── Trade Legs entry_trade details ──')
+                # print(f'[ENTRY FAILED DEBUG] ── Failed Leg Object ──')
+                # print(_json.dumps(leg, indent=2, default=str))
+                # print(f'[ENTRY FAILED DEBUG] ── Trade Legs entry_trade details ──')
                 for _i, _l in enumerate(trade.get('legs') or []):
                     if isinstance(_l, dict):
-                        print(f'  leg[{_i}] id={_l.get("id")} option={_l.get("option")} strike={_l.get("strike")} entry_trade={_json.dumps(_l.get("entry_trade"), default=str)}')
+                        # print(f'  leg[{_i}] id={_l.get("id")} option={_l.get("option")} strike={_l.get("strike")} entry_trade={_json.dumps(_l.get("entry_trade"), default=str)}')
+                        pass
                     else:
-                        print(f'  leg[{_i}] => history_ref (string): {_l}')
+                        # print(f'  leg[{_i}] => history_ref (string): {_l}')
+                        pass
                 if activation_mode in {'live', 'fast-forward', 'forward-test'}:
-                    print(f'[ENTRY FAILED DEBUG] mode={activation_mode} ── Live/FF debug ──')
+                    # print(f'[ENTRY FAILED DEBUG] mode={activation_mode} ── Live/FF debug ──')
                     try:
                         from features.live_monitor_socket import _get_active_ticker_manager
                         _tm_dbg = _get_active_ticker_manager()
                         _dbg_spot = _tm_dbg.get_spot(underlying)
                         _dbg_leg_token = str(leg.get('token') or '')
                         _dbg_ltp = _tm_dbg.get_ltp(_dbg_leg_token) if _dbg_leg_token else None
-                        print(f'[ENTRY FAILED DEBUG] underlying={underlying} kite_spot={_dbg_spot} leg_token={_dbg_leg_token or "-"} kite_ltp={_dbg_ltp}')
-                        print(f'[ENTRY FAILED DEBUG] ltp_map_keys={list(dict(_tm_dbg.ltp_map or {}).keys())[:10]}')
+                        # print(f'[ENTRY FAILED DEBUG] underlying={underlying} kite_spot={_dbg_spot} leg_token={_dbg_leg_token or "-"} kite_ltp={_dbg_ltp}')
+                        # print(f'[ENTRY FAILED DEBUG] ltp_map_keys={list(dict(_tm_dbg.ltp_map or {}).keys())[:10]}')
                     except Exception as _dbg_e:
-                        print(f'[ENTRY FAILED DEBUG] kite_ticker unavailable: {_dbg_e}')
+                        # print(f'[ENTRY FAILED DEBUG] kite_ticker unavailable: {_dbg_e}')
+                        pass
                     try:
                         _dbg_expiry = str(leg.get('expiry_date') or '')[:10]
                         _dbg_strike = leg.get('strike')
@@ -12637,15 +12645,18 @@ def _execute_backtest_entries(
                             {'instrument': underlying, 'option_type': _dbg_opt},
                             {'strike': 1, 'expiry': 1, 'token': 1, 'symbol': 1}
                         ).sort('expiry', 1).limit(10))
-                        print(f'[ENTRY FAILED DEBUG] active_option_tokens for {underlying}/{_dbg_opt} expiry={_dbg_expiry or "-"} strike={_dbg_strike or "-"}:')
+                        # print(f'[ENTRY FAILED DEBUG] active_option_tokens for {underlying}/{_dbg_opt} expiry={_dbg_expiry or "-"} strike={_dbg_strike or "-"}:')
                         for _td in _tok_docs:
-                            print(f'  tok: strike={_td.get("strike")} expiry={_td.get("expiry")} token={_td.get("token")} symbol={_td.get("symbol")}')
+                            # print(f'  tok: strike={_td.get("strike")} expiry={_td.get("expiry")} token={_td.get("token")} symbol={_td.get("symbol")}')
+                            pass
                         if not _tok_docs:
-                            print(f'  [NO TOKEN DOCS] instrument={underlying} option_type={_dbg_opt}')
+                            # print(f'  [NO TOKEN DOCS] instrument={underlying} option_type={_dbg_opt}')
+                            pass
                     except Exception as _tok_e:
-                        print(f'[ENTRY FAILED DEBUG] active_option_tokens query error: {_tok_e}')
+                        # print(f'[ENTRY FAILED DEBUG] active_option_tokens query error: {_tok_e}')
+                        pass
                 else:
-                    print(f'[ENTRY FAILED DEBUG] ── Option Chain at timestamp={listen_timestamp} underlying={underlying} option={option_type} ──')
+                    # print(f'[ENTRY FAILED DEBUG] ── Option Chain at timestamp={listen_timestamp} underlying={underlying} option={option_type} ──')
                     try:
                         _chain_docs = list(chain_col.find(
                             {'underlying': underlying, 'type': option_type, 'timestamp': listen_timestamp},
@@ -12653,18 +12664,20 @@ def _execute_backtest_entries(
                         ).sort('strike', 1).limit(20))
                         if _chain_docs:
                             for _cd in _chain_docs:
-                                print(f'  chain: strike={_cd.get("strike")} expiry={_cd.get("expiry")} close={_cd.get("close")} token={_cd.get("token")}')
+                                # print(f'  chain: strike={_cd.get("strike")} expiry={_cd.get("expiry")} close={_cd.get("close")} token={_cd.get("token")}')
+                                pass
                         else:
-                            print(f'  [NO CHAIN DATA FOUND] underlying={underlying} option={option_type} timestamp={listen_timestamp}')
+                            # print(f'  [NO CHAIN DATA FOUND] underlying={underlying} option={option_type} timestamp={listen_timestamp}')
                             _nearby = chain_col.find_one(
                                 {'underlying': underlying, 'type': option_type, 'timestamp': {'$lte': listen_timestamp}},
                                 sort=[('timestamp', -1)]
                             )
-                            print(f'  nearest available chain doc: {_json.dumps(_nearby, indent=2, default=str) if _nearby else "None"}')
+                            # print(f'  nearest available chain doc: {_json.dumps(_nearby, indent=2, default=str) if _nearby else "None"}')
                     except Exception as _ce:
-                        print(f'  [CHAIN QUERY ERROR] {_ce}')
+                        # print(f'  [CHAIN QUERY ERROR] {_ce}')
             # Failed legs stay in legs array for retry on next tick.
             # Persist failure to entry_errors for tracking.
+                        pass
             try:
                 import datetime as _dt_err
                 db._db['entry_errors'].insert_one({
@@ -12684,10 +12697,11 @@ def _execute_backtest_entries(
                     'listen_timestamp': listen_timestamp,
                     'created_at':      _dt_err.datetime.utcnow().isoformat(),
                 })
-                print(f'[ENTRY ERROR LOG] saved to entry_errors: trade={trade_id} leg={leg_id} reason={reason or "unknown"}')
+                # print(f'[ENTRY ERROR LOG] saved to entry_errors: trade={trade_id} leg={leg_id} reason={reason or "unknown"}')
             except Exception as _ins_e:
-                print(f'[ENTRY ERROR LOG] db write failed: {_ins_e}')
+                # print(f'[ENTRY ERROR LOG] db write failed: {_ins_e}')
 
+                pass
             entries_executed.append({
                 'trade_id': trade_id,
                 'strategy_name': record.get('name') or '',
@@ -12699,6 +12713,8 @@ def _execute_backtest_entries(
                 'listen_time': listen_time_hhmmss or listen_time_hhmm,
                 'listen_timestamp': listen_timestamp,
             })
+    except Exception as exc:
+        log.error('entry batch error trade=%s: %s', record.get('_id'), exc)
 
     return entries_executed
 
@@ -12837,9 +12853,10 @@ def run_backtest_simulation_step(
                 _loop.create_task(_emit_hit_per_user())
             except RuntimeError:
                 asyncio.run(_emit_hit_per_user())
-            print(f'[SL/TGT HIT EMIT] sent {len(_hit_enr)} strategy(s) to execute-orders hit_ids={_bt_hit_ids}')
+            # print(f'[SL/TGT HIT EMIT] sent {len(_hit_enr)} strategy(s) to execute-orders hit_ids={_bt_hit_ids}')
             for _tid, _ltp_snap in _bt_ltp_snapshots.items():
-                print(f'  [LTP SNAPSHOT] trade={_tid} legs={[{"leg_id": l.get("leg_id"), "ltp": l.get("ltp"), "entry_price": l.get("entry_price"), "pnl": l.get("pnl")} for l in _ltp_snap]}')
+                # print(f'  [LTP SNAPSHOT] trade={_tid} legs={[{"leg_id": l.get("leg_id"), "ltp": l.get("ltp"), "entry_price": l.get("entry_price"), "pnl": l.get("pnl")} for l in _ltp_snap]}')
+                pass
         except Exception as _he:
             log.warning('[SL/TGT HIT EMIT] error: %s', _he)
 
@@ -13204,7 +13221,7 @@ async def executions_socket(
                         ))
                         continue
 
-                    print(f"[EXECUTION SOCKET] current_time={listen_timestamp}")
+                    # print(f"[EXECUTION SOCKET] current_time={listen_timestamp}")
                     for record in listening_records:
                         rec_entry_raw = str(record.get('entry_time') or '').strip()
                         rec_entry_hhmm = rec_entry_raw[11:16] if len(rec_entry_raw) >= 16 else rec_entry_raw[:5]
@@ -13222,14 +13239,14 @@ async def executions_socket(
                             entry_status = 'waiting_for_entry'
                         else:
                             entry_status = 'pending_entry'
-                        print(
-                            "[EXECUTION SOCKET] "
-                            f"group_name={record.get('group_name') or ''} "
-                            f"ticker={record.get('underlying') or ''} "
-                            f"strategy_name={record.get('name') or ''} "
-                            f"entry_time={rec_entry_hhmm or '-'} "
-                            f"status={entry_status}"
-                        )
+                        # print(
+                            # "[EXECUTION SOCKET] "
+                            # f"group_name={record.get('group_name') or ''} "
+                            # f"ticker={record.get('underlying') or ''} "
+                            # f"strategy_name={record.get('name') or ''} "
+                            # f"entry_time={rec_entry_hhmm or '-'} "
+                            # f"status={entry_status}"
+                        # )
                         await websocket.send_text(_build_message(
                             'strategy_tick',
                             'Strategy tick update',
@@ -13252,29 +13269,30 @@ async def executions_socket(
                         market_cache=market_cache,
                     )
                     for snapshot in entry_snapshots:
-                        print(
-                            "[EXECUTION SOCKET] "
-                            f"group_name={snapshot['group_name']} "
-                            f"strategy_name={snapshot['strategy_name']} "
-                            f"entry_time={snapshot['entry_time']} "
-                            f"underlying={snapshot['underlying']} "
-                            f"spot_price={snapshot['spot_price']} "
-                            f"atm_price={snapshot['atm_price']}"
-                        )
+                        # print(
+                            # "[EXECUTION SOCKET] "
+                            # f"group_name={snapshot['group_name']} "
+                            # f"strategy_name={snapshot['strategy_name']} "
+                            # f"entry_time={snapshot['entry_time']} "
+                            # f"underlying={snapshot['underlying']} "
+                            # f"spot_price={snapshot['spot_price']} "
+                            # f"atm_price={snapshot['atm_price']}"
+                        # )
                         for option_chain in snapshot.get('option_chain') or []:
-                            print(
-                                "[EXECUTION SOCKET] "
-                                f"leg_id={option_chain.get('leg_id') or ''} "
-                                f"position={option_chain.get('position') or ''} "
-                                f"expiry_kind={option_chain.get('expiry_kind') or ''} "
-                                f"expiry={option_chain.get('expiry') or ''} "
-                                f"option_type={option_chain.get('option_type') or ''} "
-                                f"strike={option_chain.get('strike') or 0} "
-                                f"close={option_chain.get('close') or 0} "
-                                f"timestamp={option_chain.get('timestamp') or ''}"
-                            )
+                            # print(
+                                # "[EXECUTION SOCKET] "
+                                # f"leg_id={option_chain.get('leg_id') or ''} "
+                                # f"position={option_chain.get('position') or ''} "
+                                # f"expiry_kind={option_chain.get('expiry_kind') or ''} "
+                                # f"expiry={option_chain.get('expiry') or ''} "
+                                # f"option_type={option_chain.get('option_type') or ''} "
+                                # f"strike={option_chain.get('strike') or 0} "
+                                # f"close={option_chain.get('close') or 0} "
+                                # f"timestamp={option_chain.get('timestamp') or ''}"
+                            # )
 
                     # ── Execute entries for matched strategies ─────────────────
+                            pass
                     entries_executed: list[dict] = []
                     if entry_snapshots and selected_date:
                         entries_executed = _execute_backtest_entries(
@@ -13346,7 +13364,8 @@ async def executions_socket(
                     ))
                     simulated_minutes += 1
                 else:
-                    print(f"[EXECUTION SOCKET] current_time={_now_iso()}")
+                    # print(f"[EXECUTION SOCKET] current_time={_now_iso()}")
+                    pass
                 continue
 
             try:
@@ -13436,12 +13455,13 @@ async def executions_socket(
                 if _is_algo_backtest_status(status_tag):
                     market_cache = _preload_trade_date_market_cache(db, selected_date, initial_records)
                     if market_cache:
-                        print(
-                            '[BACKTEST MARKET DATA READY] '
-                            f'trade_date={selected_date} '
-                            f'underlyings={",".join((market_cache or {}).get("underlyings") or []) or "-"} '
-                            'option_chain_and_spot_loaded=true'
-                        )
+                        # print(
+                            # '[BACKTEST MARKET DATA READY] '
+                            # f'trade_date={selected_date} '
+                            # f'underlyings={",".join((market_cache or {}).get("underlyings") or []) or "-"} '
+                            # 'option_chain_and_spot_loaded=true'
+                        # )
+                        pass
                 else:
                     market_cache = None
                 payload = {
@@ -13533,12 +13553,12 @@ async def execute_orders_socket(
         'Execute orders websocket connected',
         {'channel': 'execute-orders', 'user_id': uid, 'activation_mode': activation_mode},
     ))
-    print(
-        '[WS CONNECTED] '
-        f'channel=execute-orders '
-        f'user_id={uid} '
-        f'activation_mode={activation_mode or "-"}'
-    )
+    # print(
+        # '[WS CONNECTED] '
+        # f'channel=execute-orders '
+        # f'user_id={uid} '
+        # f'activation_mode={activation_mode or "-"}'
+    # )
     db = MongoData()
     trade_date = _today_ist()
     activation_mode = str(activation_mode or '').strip() or 'algo-backtest'
@@ -13565,13 +13585,13 @@ async def execute_orders_socket(
             'Initial strategies loaded',
             _build_execute_order_socket_payload(_init_enriched, trigger='initial_load', group_id=''),
         ))
-        print(
-            f'[EXECUTE-ORDERS INITIAL EMIT] '
-            f'user={uid or "-"} '
-            f'mode={activation_mode} '
-            f'trade_date={trade_date} '
-            f'total={len(_init_enriched)}'
-        )
+        # print(
+            # f'[EXECUTE-ORDERS INITIAL EMIT] '
+            # f'user={uid or "-"} '
+            # f'mode={activation_mode} '
+            # f'trade_date={trade_date} '
+            # f'total={len(_init_enriched)}'
+        # )
     except Exception as _init_exc:
         log.error('execute-orders initial emit error: %s', _init_exc)
 
@@ -13584,7 +13604,7 @@ async def execute_orders_socket(
         )
         if uid and _init_has_open:
             await emit_broker_settings_for_user(uid, activation_mode)
-            print(f'[EXECUTE-ORDERS BROKER-SETTINGS INITIAL] user={uid} mode={activation_mode}')
+            # print(f'[EXECUTE-ORDERS BROKER-SETTINGS INITIAL] user={uid} mode={activation_mode}')
     except Exception as _bs_init_exc:
         log.warning('execute-orders initial broker-settings emit error: %s', _bs_init_exc)
 
@@ -13592,12 +13612,12 @@ async def execute_orders_socket(
         while True:
             try:
                 raw_message = await asyncio.wait_for(websocket.receive_text(), timeout=1.0)
-                print(
-                    '[WS MESSAGE] '
-                    f'channel=execute-orders '
-                    f'user_id={uid or "-"} '
-                    f'raw={raw_message}'
-                )
+                # print(
+                    # '[WS MESSAGE] '
+                    # f'channel=execute-orders '
+                    # f'user_id={uid or "-"} '
+                    # f'raw={raw_message}'
+                # )
                 try:
                     parsed_message = json.loads(raw_message)
                 except json.JSONDecodeError:
@@ -13625,22 +13645,22 @@ async def execute_orders_socket(
                 if requested_group_id != subscribed_group_id:
                     seen_signatures = {}
                 subscribed_group_id = requested_group_id
-                print(
-                    '[WS SUBSCRIBED] '
-                    f'channel=execute-orders '
-                    f'user_id={uid or "-"} '
-                    f'trade_date={trade_date or "-"} '
-                    f'activation_mode={activation_mode or "-"} '
-                    f'group_id={subscribed_group_id or "-"} '
-                    f'autoload={autorun_enabled}'
-                )
+                # print(
+                    # '[WS SUBSCRIBED] '
+                    # f'channel=execute-orders '
+                    # f'user_id={uid or "-"} '
+                    # f'trade_date={trade_date or "-"} '
+                    # f'activation_mode={activation_mode or "-"} '
+                    # f'group_id={subscribed_group_id or "-"} '
+                    # f'autoload={autorun_enabled}'
+                # )
                 if message_type == 'cancel-deployment':
                     cancel_strategy_id = str((parsed_message or {}).get('strategy_id') or '').strip()
                     cancel_group_id = str((parsed_message or {}).get('group_id') or '').strip()
-                    print(
-                        f'[CANCEL DEPLOYMENT] strategy_id={cancel_strategy_id!r} '
-                        f'group_id={cancel_group_id!r} trade_date={trade_date}'
-                    )
+                    # print(
+                        # f'[CANCEL DEPLOYMENT] strategy_id={cancel_strategy_id!r} '
+                        # f'group_id={cancel_group_id!r} trade_date={trade_date}'
+                    # )
                     # Build query to find the records to cancel
                     cancel_query: dict[str, Any] = _build_trade_query(
                         trade_date, activation_mode=activation_mode, statuses=[RUNNING_STATUS]
@@ -13663,7 +13683,7 @@ async def execute_orders_socket(
                                 {'_id': t_id},
                                 {'$set': {'active_on_server': False, 'status': 'StrategyStatus.SquaredOff'}},
                             )
-                            print(f'[CANCEL DEPLOYMENT] set active_on_server=False trade_id={t_id}')
+                            # print(f'[CANCEL DEPLOYMENT] set active_on_server=False trade_id={t_id}')
                         # Reload the affected group including cancelled records (active_on_server=False)
                         affected_group_id = cancel_group_id or str(
                             (((trade_records[0].get('portfolio') or {}).get('group_id')) or '') if trade_records else ''
@@ -13682,7 +13702,7 @@ async def execute_orders_socket(
                         cancelled_records = [_serialize_trade_record(r) for r in raw_group_records]
                     except Exception as exc:
                         log.error('cancel-deployment error: %s', exc)
-                        print(f'[CANCEL DEPLOYMENT] error: {exc}')
+                        # print(f'[CANCEL DEPLOYMENT] error: {exc}')
                     if uid:
                         await emit_execute_order_for_user(
                             db,
@@ -13700,21 +13720,21 @@ async def execute_orders_socket(
                 if message_type == 'squared-off':
                     sq_strategy_id = str((parsed_message or {}).get('strategy_id') or '').strip()
                     sq_group_id = str((parsed_message or {}).get('group_id') or '').strip()
-                    print(
-                        '[SQUARE OFF RECEIVED]',
-                        {
-                            'type': message_type,
-                            'strategy_id': sq_strategy_id,
-                            'group_id': sq_group_id,
-                            'listen_timestamp': str((parsed_message or {}).get('listen_timestamp') or '').strip(),
-                            'trade_date': trade_date,
-                            'activation_mode': activation_mode,
-                        },
-                    )
-                    print(
-                        f'[SQUARE OFF] strategy_id={sq_strategy_id!r} '
-                        f'group_id={sq_group_id!r} trade_date={trade_date}'
-                    )
+                    # print(
+                        # '[SQUARE OFF RECEIVED]',
+                        # {
+                            # 'type': message_type,
+                            # 'strategy_id': sq_strategy_id,
+                            # 'group_id': sq_group_id,
+                            # 'listen_timestamp': str((parsed_message or {}).get('listen_timestamp') or '').strip(),
+                            # 'trade_date': trade_date,
+                            # 'activation_mode': activation_mode,
+                        # },
+                    # )
+                    # print(
+                        # f'[SQUARE OFF] strategy_id={sq_strategy_id!r} '
+                        # f'group_id={sq_group_id!r} trade_date={trade_date}'
+                    # )
                     # Use listen_timestamp sent by frontend (latestListenTimestamp = backtest time)
                     exit_timestamp = str((parsed_message or {}).get('listen_timestamp') or '').strip()
                     # Normalize to "YYYY-MM-DD HH:MM:SS" format if needed
@@ -13732,9 +13752,9 @@ async def execute_orders_socket(
                     if not exit_timestamp:
                         exit_timestamp = _now_iso()
                         sq_trade_date = trade_date
-                    print(
-                        f'[SQUARE OFF] exit_timestamp={exit_timestamp!r} sq_trade_date={sq_trade_date!r}'
-                    )
+                    # print(
+                        # f'[SQUARE OFF] exit_timestamp={exit_timestamp!r} sq_trade_date={sq_trade_date!r}'
+                    # )
                     chain_col = db._db[OPTION_CHAIN_COLLECTION]
                     algo_trades_col = db._db['algo_trades']
                     history_col = db._db['algo_trade_positions_history']
@@ -13762,16 +13782,16 @@ async def execute_orders_socket(
                         # Fallback: listen_timestamp date may not match strategy creation date.
                         # Retry without date filter so socket-added strategies are always found.
                         if not trade_records and (sq_strategy_id or sq_group_id):
-                            print(
-                                f'[SQUARE OFF] date-filtered query found 0 records '
-                                f'(sq_trade_date={sq_trade_date!r}), retrying without date filter'
-                            )
+                            # print(
+                                # f'[SQUARE OFF] date-filtered query found 0 records '
+                                # f'(sq_trade_date={sq_trade_date!r}), retrying without date filter'
+                            # )
                             trade_records = list(algo_trades_col.find(_build_sq_query('')))
                             if trade_records:
                                 resolved_sq_date = str(
                                     trade_records[0].get('creation_ts') or sq_trade_date or trade_date
                                 )[:10]
-                                print(f'[SQUARE OFF] fallback found {len(trade_records)} record(s), resolved_date={resolved_sq_date!r}')
+                                # print(f'[SQUARE OFF] fallback found {len(trade_records)} record(s), resolved_date={resolved_sq_date!r}')
 
                         for trade_rec in trade_records:
                             _square_off_trade_like_manual(
@@ -13798,7 +13818,7 @@ async def execute_orders_socket(
                         sq_records = [_serialize_trade_record(r) for r in raw_sq_records]
                     except Exception as exc:
                         log.error('squared-off error: %s', exc)
-                        print(f'[SQUARE OFF] error: {exc}')
+                        # print(f'[SQUARE OFF] error: {exc}')
 
                     emit_uid = uid
                     if emit_uid:
@@ -13936,12 +13956,12 @@ async def update_socket(
         'Update websocket connected',
         {'channel': 'update', 'user_id': uid, 'activation_mode': activation_mode},
     ))
-    print(
-        '[WS CONNECTED] '
-        f'channel=update '
-        f'user_id={uid} '
-        f'activation_mode={activation_mode}'
-    )
+    # print(
+        # '[WS CONNECTED] '
+        # f'channel=update '
+        # f'user_id={uid} '
+        # f'activation_mode={activation_mode}'
+    # )
     db = MongoData()
     trade_date = _today_ist()
     subscription_status = ''
@@ -14214,7 +14234,7 @@ async def update_socket(
             for item in subscribe_tokens
             if str(item.get('token') or '').strip()
         ]
-        print(f'[SUBSCRIBED TOKENS] {json.dumps(subscribed_token_values)}')
+        # print(f'[SUBSCRIBED TOKENS] {json.dumps(subscribed_token_values)}')
         _print_position_refresh_status(
             'refresh_completed',
             trade_date=trade_date,
@@ -14265,12 +14285,12 @@ async def update_socket(
         while True:
             try:
                 raw_message = await asyncio.wait_for(websocket.receive_text(), timeout=1.0)
-                print(
-                    '[WS MESSAGE] '
-                    f'channel=update '
-                    f'user_id={uid or "-"} '
-                    f'raw={raw_message}'
-                )
+                # print(
+                    # '[WS MESSAGE] '
+                    # f'channel=update '
+                    # f'user_id={uid or "-"} '
+                    # f'raw={raw_message}'
+                # )
                 try:
                     parsed_message = json.loads(raw_message)
                 except json.JSONDecodeError:
@@ -14321,16 +14341,16 @@ async def update_socket(
                         simulated_listen_at = parsed_listen_at
                     elif requested_date or trade_date:
                         simulated_listen_at = _parse_listen_timestamp(f'{requested_date or trade_date}T09:15:00')
-                print(
-                    '[WS SUBSCRIBED] '
-                    f'channel=update '
-                    f'user_id={uid or "-"} '
-                    f'trade_date={trade_date or "-"} '
-                    f'activation_mode={activation_mode or "-"} '
-                    f'status={subscription_status or "-"} '
-                    f'autoload={autorun_enabled} '
-                    f'listen_timestamp={requested_listen_timestamp or ((listening_time_state or {}).get("listen_timestamp") if "listening_time_state" in locals() else "") or "-"}'
-                )
+                # print(
+                    # '[WS SUBSCRIBED] '
+                    # f'channel=update '
+                    # f'user_id={uid or "-"} '
+                    # f'trade_date={trade_date or "-"} '
+                    # f'activation_mode={activation_mode or "-"} '
+                    # f'status={subscription_status or "-"} '
+                    # f'autoload={autorun_enabled} '
+                    # f'listen_timestamp={requested_listen_timestamp or ((listening_time_state or {}).get("listen_timestamp") if "listening_time_state" in locals() else "") or "-"}'
+                # )
                 if requested_date or requested_mode or requested_status:
                     _clear_market_cache_snapshot(market_cache)
                     market_cache = None
@@ -14543,14 +14563,14 @@ async def update_socket(
                             _spot_summary = '  '.join(
                                 f'{s["underlying"]} = {s["ltp"]:.2f}' for s in _spot_ltp
                             ) or 'no spot data'
-                            print(
-                                f'[EMIT → update socket]  {_now_ts}'
-                                f'  |  user: {uid or "-"}'
-                                f'  |  mode: {activation_mode}'
-                                f'  |  broker: {_live_tm.status}'
-                                f'  |  spot: {_spot_summary}'
-                                f'  |  option tokens: {len(_option_ltp)}'
-                            )
+                            # print(
+                                # f'[EMIT → update socket]  {_now_ts}'
+                                # f'  |  user: {uid or "-"}'
+                                # f'  |  mode: {activation_mode}'
+                                # f'  |  broker: {_live_tm.status}'
+                                # f'  |  spot: {_spot_summary}'
+                                # f'  |  option tokens: {len(_option_ltp)}'
+                            # )
                         except Exception as _ltp_exc:
                             log.debug('live ltp_update error: %s', _ltp_exc)
                     # Always skip backtest simulation for live mode
@@ -14590,7 +14610,7 @@ async def update_socket(
                     listen_timestamp = _format_listen_timestamp(simulated_listen_at)
                     listen_time = simulated_listen_at.strftime('%H:%M:%S')
                     current_listen_hhmm = listen_time[:5]
-                    print(f"[UPDATE SOCKET] listen_time={listen_timestamp}")
+                    # print(f"[UPDATE SOCKET] listen_time={listen_timestamp}")
 
                     # ── Reload records every tick to pick up newly activated strategies ──
                     last_running_trade_records = _load_running_trade_records(
@@ -14611,32 +14631,34 @@ async def update_socket(
                             failed_count = len(entries_executed) - entered_count
                             for entry in entries_executed:
                                 if entry.get('entered'):
-                                    print(
-                                        f'[ENTRY SUCCESS] '
-                                        f"trade_date={trade_date} "
-                                        f"listen_time={current_listen_hhmm} "
-                                        f"strategy_name={entry.get('strategy_name') or '-'} "
-                                        f"group_name={entry.get('group_name') or '-'} "
-                                        f"leg_id={entry.get('leg_id') or '-'} "
-                                        f"status=entry_taken"
-                                    )
+                                    # print(
+                                        # f'[ENTRY SUCCESS] '
+                                        # f"trade_date={trade_date} "
+                                        # f"listen_time={current_listen_hhmm} "
+                                        # f"strategy_name={entry.get('strategy_name') or '-'} "
+                                        # f"group_name={entry.get('group_name') or '-'} "
+                                        # f"leg_id={entry.get('leg_id') or '-'} "
+                                        # f"status=entry_taken"
+                                    # )
+                                    pass
                                 else:
-                                    print(
-                                        f'[ENTRY FAILED] '
-                                        f"trade_date={trade_date} "
-                                        f"listen_time={current_listen_hhmm} "
-                                        f"strategy_name={entry.get('strategy_name') or '-'} "
-                                        f"leg_id={entry.get('leg_id') or '-'} "
-                                        f"reason={entry.get('reason') or '-'}"
-                                    )
-                            print(
-                                f'[ENTRY SUMMARY] '
-                                f"listen_time={current_listen_hhmm} "
-                                f"entered={entered_count} "
-                                f"failed={failed_count}"
-                            )
+                                    # print(
+                                        # f'[ENTRY FAILED] '
+                                        # f"trade_date={trade_date} "
+                                        # f"listen_time={current_listen_hhmm} "
+                                        # f"strategy_name={entry.get('strategy_name') or '-'} "
+                                        # f"leg_id={entry.get('leg_id') or '-'} "
+                                        # f"reason={entry.get('reason') or '-'}"
+                                    # )
+                            # print(
+                                # f'[ENTRY SUMMARY] '
+                                # f"listen_time={current_listen_hhmm} "
+                                # f"entered={entered_count} "
+                                # f"failed={failed_count}"
+                            # )
 
                     # ── SL / TP / Overall checks for all open legs ─────────────
+                                    pass
                     if _is_algo_backtest_status(subscription_status):
                         try:
                             bt_tick_result = _backtest_minute_tick(
@@ -14647,11 +14669,12 @@ async def update_socket(
                                 market_cache=market_cache,
                             )
                             if bt_tick_result.get('actions_taken'):
-                                print(
-                                    f'[BT TICK] listen_time={current_listen_hhmm} '
-                                    f"actions={bt_tick_result['actions_taken']}"
-                                )
+                                # print(
+                                    # f'[BT TICK] listen_time={current_listen_hhmm} '
+                                    # f"actions={bt_tick_result['actions_taken']}"
+                                # )
                             # emit hit strategies + LTP snapshot to execute-orders socket
+                                pass
                             _ws_hit_ids       = bt_tick_result.get('hit_trade_ids') or []
                             _ws_ltp_snapshots = bt_tick_result.get('hit_ltp_snapshots') or {}
                             if _ws_hit_ids:
@@ -14672,9 +14695,10 @@ async def update_socket(
                                             await _broadcast_user_channel_message(_wu, 'execute-orders', _ws_hit_msg)
                                         else:
                                             await _broadcast_channel_message('execute-orders', _ws_hit_msg)
-                                    print(f'[SL/TGT HIT EMIT] sent {len(_ws_hit_enr)} strategy(s) to execute-orders hit_ids={_ws_hit_ids}')
+                                    # print(f'[SL/TGT HIT EMIT] sent {len(_ws_hit_enr)} strategy(s) to execute-orders hit_ids={_ws_hit_ids}')
                                     for _tid, _ltp_snap in _ws_ltp_snapshots.items():
-                                        print(f'  [LTP SNAPSHOT] trade={_tid} legs={[{"leg_id": l.get("leg_id"), "ltp": l.get("ltp"), "entry_price": l.get("entry_price"), "pnl": l.get("pnl")} for l in _ltp_snap]}')
+                                        # print(f'  [LTP SNAPSHOT] trade={_tid} legs={[{"leg_id": l.get("leg_id"), "ltp": l.get("ltp"), "entry_price": l.get("entry_price"), "pnl": l.get("pnl")} for l in _ltp_snap]}')
+                                        pass
                                 except Exception as _whe:
                                     log.warning('[SL/TGT HIT EMIT] ws error: %s', _whe)
                         except Exception as _bte:
@@ -14722,23 +14746,24 @@ async def update_socket(
                     newly_unsubscribed = prev_subscribed_token_set - current_token_set
                     for tok in newly_subscribed:
                         leg_meta = next((c for c in active_contracts if c.get('token') == tok), {})
-                        print(
-                            f'[TOKEN SUBSCRIBE] listen_time={current_listen_hhmm} '
-                            f"token={tok} "
-                            f"leg_id={leg_meta.get('leg_id') or '-'} "
-                            f"strike={leg_meta.get('strike') or '-'} "
-                            f"option={leg_meta.get('option') or '-'} "
-                            f"expiry={leg_meta.get('expiry_date') or '-'}"
-                        )
+                        # print(
+                            # f'[TOKEN SUBSCRIBE] listen_time={current_listen_hhmm} '
+                            # f"token={tok} "
+                            # f"leg_id={leg_meta.get('leg_id') or '-'} "
+                            # f"strike={leg_meta.get('strike') or '-'} "
+                            # f"option={leg_meta.get('option') or '-'} "
+                            # f"expiry={leg_meta.get('expiry_date') or '-'}"
+                        # )
                     for tok in newly_unsubscribed:
-                        print(f'[TOKEN UNSUBSCRIBE] listen_time={current_listen_hhmm} token={tok}')
+                        # print(f'[TOKEN UNSUBSCRIBE] listen_time={current_listen_hhmm} token={tok}')
+                        pass
                     prev_subscribed_token_set = current_token_set
-                    print(
-                        f'[SUBSCRIBED TOKENS] '
-                        f"listen_time={current_listen_hhmm} "
-                        f"count={len(subscribed_token_strs)} "
-                        f"tokens={subscribed_token_strs}"
-                    )
+                    # print(
+                        # f'[SUBSCRIBED TOKENS] '
+                        # f"listen_time={current_listen_hhmm} "
+                        # f"count={len(subscribed_token_strs)} "
+                        # f"tokens={subscribed_token_strs}"
+                    # )
                     if listen_timestamp:
                         ltp_list: list[dict] = []
                         if active_contracts:
@@ -14765,10 +14790,10 @@ async def update_socket(
                             )
                             _vix_item = _fetch_vix_ltp_item(db, listen_timestamp, market_cache)
                             ltp_list = option_ltp + spot_ltp + ([_vix_item] if _vix_item else [])
-                            print(
-                                f'[LTP] listen_time={current_listen_hhmm} '
-                                f'option={len(option_ltp)} spot={len(spot_ltp)} vix={1 if _vix_item else 0} total={len(ltp_list)}'
-                            )
+                            # print(
+                                # f'[LTP] listen_time={current_listen_hhmm} '
+                                # f'option={len(option_ltp)} spot={len(spot_ltp)} vix={1 if _vix_item else 0} total={len(ltp_list)}'
+                            # )
                         # Always emit ltp_update every tick so frontend timestamp stays
                         # in sync even before any legs enter (ltp=[] keeps countdown ticking)
                         await _send_update_message(_build_message(
@@ -14784,7 +14809,8 @@ async def update_socket(
 
                     simulated_listen_at = simulated_listen_at + timedelta(minutes=1)
                 else:
-                    print('[UPDATE SOCKET] listen_time=unavailable')
+                    # print('[UPDATE SOCKET] listen_time=unavailable')
+                    pass
                 if _is_algo_backtest_status(subscription_status):
                     _print_running_trade_record_groups(
                         last_running_trade_records,

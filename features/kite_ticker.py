@@ -77,7 +77,7 @@ class _TickerManager:
             if not cfg:
                 self.status    = "error"
                 self.error_msg = "No enabled kite_market_config found in MongoDB"
-                print("[KITE TICKER START FAIL] reason=no_enabled_kite_market_config")
+                # print("[KITE TICKER START FAIL] reason=no_enabled_kite_market_config")
                 return {"ok": False, "message": self.error_msg}
 
             api_key      = (cfg.get("api_key") or "").strip()
@@ -88,18 +88,18 @@ class _TickerManager:
             if not api_key or not access_token:
                 self.status    = "error"
                 self.error_msg = "api_key or access_token missing in kite_market_config"
-                print(
-                    f"[KITE TICKER START FAIL] reason=missing_credentials "
-                    f"config_id={cfg_id or '-'} has_api_key={bool(api_key)} "
-                    f"has_access_token={bool(access_token)} login_time={login_time or '-'}"
-                )
+                # print(
+                    # f"[KITE TICKER START FAIL] reason=missing_credentials "
+                    # f"config_id={cfg_id or '-'} has_api_key={bool(api_key)} "
+                    # f"has_access_token={bool(access_token)} login_time={login_time or '-'}"
+                # )
                 return {"ok": False, "message": self.error_msg}
 
-            print(
-                f"[KITE TICKER START] config_id={cfg_id or '-'} "
-                f"login_time={login_time or '-'} api_key_tail={api_key[-4:] if len(api_key) >= 4 else api_key} "
-                f"token_len={len(access_token)}"
-            )
+            # print(
+                # f"[KITE TICKER START] config_id={cfg_id or '-'} "
+                # f"login_time={login_time or '-'} api_key_tail={api_key[-4:] if len(api_key) >= 4 else api_key} "
+                # f"token_len={len(access_token)}"
+            # )
 
             # ── Subscribe only spot/index instrument tokens at startup ─────
             # Option strikes are subscribed lazily only when an entry actually
@@ -108,12 +108,12 @@ class _TickerManager:
             option_tokens: list[int] = []
             all_tokens     = spot_token_ids + [INDIA_VIX_TOKEN_ID]
 
-            print(
-                f"[KITE TICKER] subscribing "
-                f"spot_tokens={len(spot_token_ids)} "
-                f"option_tokens={len(option_tokens)} "
-                f"total={len(all_tokens)}"
-            )
+            # print(
+                # f"[KITE TICKER] subscribing "
+                # f"spot_tokens={len(spot_token_ids)} "
+                # f"option_tokens={len(option_tokens)} "
+                # f"total={len(all_tokens)}"
+            # )
 
             self.ltp_map      = {}
             self.spot_map     = {}
@@ -168,11 +168,11 @@ class _TickerManager:
                         for tick in ticks[:10]
                         if str(tick.get("instrument_token") or "").strip()
                     ]
-                    print(
-                        f"[KITE FIRST TICKS] batch_size={len(ticks)} "
-                        f"tokens={first_tick_tokens or ['-']} "
-                        f"spot_map={current_spot_map}"
-                    )
+                    # print(
+                        # f"[KITE FIRST TICKS] batch_size={len(ticks)} "
+                        # f"tokens={first_tick_tokens or ['-']} "
+                        # f"spot_map={current_spot_map}"
+                    # )
                 try:
                     from features.runtime_mode_registry import runtime_mode_registry
                     active_modes = [
@@ -257,17 +257,17 @@ class _TickerManager:
                 self.status = "running"
                 ws.subscribe(all_tokens)
                 ws.set_mode(ws.MODE_LTP, all_tokens)
-                print(
-                    f"[KITE TICKER] connected and subscribed "
-                    f"total={len(all_tokens)} tokens "
-                    f"response={response}"
-                )
+                # print(
+                    # f"[KITE TICKER] connected and subscribed "
+                    # f"total={len(all_tokens)} tokens "
+                    # f"response={response}"
+                # )
 
                 # Start per-minute option chain writer so bar-replay has fresh DB data
                 try:
                     from features.option_chain_minute_writer import start_option_chain_minute_writer
                     start_option_chain_minute_writer()
-                    print("[KITE TICKER] option_chain_minute_writer started")
+                    # print("[KITE TICKER] option_chain_minute_writer started")
                 except Exception as _exc:
                     logger.warning("option_chain_minute_writer start error: %s", _exc)
 
@@ -278,12 +278,12 @@ class _TickerManager:
                     current_trade_date = datetime.now().strftime("%Y-%m-%d")
                     live_subscribed = sync_live_open_position_subscriptions(current_trade_date)
                     ff_subscribed = sync_fast_forward_open_position_subscriptions(current_trade_date)
-                    print(
-                        f"[KITE TICKER OPEN POSITIONS] "
-                        f"trade_date={current_trade_date} "
-                        f"live_subscribed={live_subscribed} "
-                        f"fast_forward_subscribed={ff_subscribed}"
-                    )
+                    # print(
+                        # f"[KITE TICKER OPEN POSITIONS] "
+                        # f"trade_date={current_trade_date} "
+                        # f"live_subscribed={live_subscribed} "
+                        # f"fast_forward_subscribed={ff_subscribed}"
+                    # )
                 except Exception as exc:
                     logger.error("open position subscribe sync error: %s", exc)
 
@@ -296,10 +296,10 @@ class _TickerManager:
                     records    = _load_running_trade_records(
                         _db, trade_date, activation_mode=ACTIVATION_MODE
                     )
-                    print(
-                        f"[LIVE MONITOR] connected | trade_date={trade_date} | "
-                        f"active_strategies={len(records)}"
-                    )
+                    # print(
+                        # f"[LIVE MONITOR] connected | trade_date={trade_date} | "
+                        # f"active_strategies={len(records)}"
+                    # )
                     for rec in records:
                         group_name    = (rec.get("portfolio") or {}).get("group_name") or ""
                         strategy_name = rec.get("name") or ""
@@ -309,15 +309,15 @@ class _TickerManager:
                         leg_count     = len(
                             (rec.get("strategy") or {}).get("ListOfLegConfigs") or []
                         )
-                        print(
-                            f"[LIVE STRATEGY] "
-                            f"group={group_name} | "
-                            f"strategy={strategy_name} | "
-                            f"ticker={ticker} | "
-                            f"entry_time={entry_time} | "
-                            f"exit_time={exit_time} | "
-                            f"legs={leg_count}"
-                        )
+                        # print(
+                            # f"[LIVE STRATEGY] "
+                            # f"group={group_name} | "
+                            # f"strategy={strategy_name} | "
+                            # f"ticker={ticker} | "
+                            # f"entry_time={entry_time} | "
+                            # f"exit_time={exit_time} | "
+                            # f"legs={leg_count}"
+                        # )
                     _db.close()
                 except Exception as exc:
                     logger.error("on_connect strategy print error: %s", exc)
@@ -325,27 +325,27 @@ class _TickerManager:
             def _on_close(ws, code, reason):
                 logger.info("KiteTicker closed: %s %s", code, reason)
                 self.status = "stopped"
-                print(
-                    f"[KITE TICKER CLOSED] code={code} reason={reason} "
-                    f"tick_count={self.tick_count} ltp_count={len(self.ltp_map)} spot_count={len(self.spot_map)}"
-                )
+                # print(
+                    # f"[KITE TICKER CLOSED] code={code} reason={reason} "
+                    # f"tick_count={self.tick_count} ltp_count={len(self.ltp_map)} spot_count={len(self.spot_map)}"
+                # )
 
             def _on_error(ws, code, reason):
                 logger.error("KiteTicker error: %s %s", code, reason)
                 self.status    = "error"
                 self.error_msg = f"{code}: {reason}"
-                print(
-                    f"[KITE TICKER ERROR] code={code} reason={reason} "
-                    f"tick_count={self.tick_count} subscribed={len(self.subscribed_tokens)}"
-                )
+                # print(
+                    # f"[KITE TICKER ERROR] code={code} reason={reason} "
+                    # f"tick_count={self.tick_count} subscribed={len(self.subscribed_tokens)}"
+                # )
 
             def _on_reconnect(ws, attempts_count):
                 logger.info("KiteTicker reconnecting... attempt %s", attempts_count)
                 self.status = "connecting"
-                print(
-                    f"[KITE TICKER RECONNECT] attempt={attempts_count} "
-                    f"tick_count={self.tick_count} error={self.error_msg or '-'}"
-                )
+                # print(
+                    # f"[KITE TICKER RECONNECT] attempt={attempts_count} "
+                    # f"tick_count={self.tick_count} error={self.error_msg or '-'}"
+                # )
 
             ticker.on_ticks     = _on_ticks
             ticker.on_connect   = _on_connect
@@ -398,7 +398,7 @@ class _TickerManager:
             self.started_at   = ""
             self._last_minute = ""
 
-            print("[KITE TICKER] stopped")
+            # print("[KITE TICKER] stopped")
             return {"ok": True, "message": "KiteTicker stopped"}
 
     def restart(self, db):

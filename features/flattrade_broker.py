@@ -83,7 +83,7 @@ def _to_flattrade_symbol(kite_symbol: str, exchange: str) -> str:
                 yr  = dt.strftime('%y')
                 strike_int = int(_strike) if float(_strike).is_integer() else _strike
                 ft_sym = f'{_name}{day}{mon}{yr}{ft_type}{strike_int}'
-                print(f'[FLATTRADE SYMBOL] kite={sym} → flattrade={ft_sym}')
+                # print(f'[FLATTRADE SYMBOL] kite={sym} → flattrade={ft_sym}')
                 return ft_sym
     except Exception as exc:
         log.warning('[FLATTRADE SYMBOL] conversion error symbol=%s: %s', sym, exc)
@@ -243,7 +243,7 @@ class FlatTradeAdapter:
         if payload_data.get("tsym"):
             payload_data["tsym"] = quote(str(payload_data["tsym"]), safe="")
         body = f"jData={json.dumps(payload_data, separators=(',', ':'))}&jKey={self.jkey}"
-        print(f'[FLATTRADE RAW REQUEST] endpoint={endpoint} jData={json.dumps(payload_data, indent=2)}')
+        # print(f'[FLATTRADE RAW REQUEST] endpoint={endpoint} jData={json.dumps(payload_data, indent=2)}')
         resp = requests.post(
             url,
             data=body,

@@ -116,14 +116,14 @@ def post_dhan_chart_request(
         if extra_backoff:
             time.sleep(extra_backoff)
         FEED_API_CALL_COUNTS["dhan"] += 1
-        print(
-            f"[DHAN] API hit #{FEED_API_CALL_COUNTS['dhan']} (attempt {attempt}/{_retry}) "
-            f"interval={body.get('interval', 'EOD')} range={from_str}->{to_str} ({span})",
-            flush=True,
-        )
+        # print(
+            # f"[DHAN] API hit #{FEED_API_CALL_COUNTS['dhan']} (attempt {attempt}/{_retry}) "
+            # f"interval={body.get('interval', 'EOD')} range={from_str}->{to_str} ({span})",
+            # flush=True,
+        # )
         resp = requests.post(url, json=body, headers=headers, timeout=30)
         if resp.status_code == 429:
-            print(f"[DHAN] 429 (attempt {attempt}/{_retry})", flush=True)
+            # print(f"[DHAN] 429 (attempt {attempt}/{_retry})", flush=True)
             extra_backoff = min(8.0, extra_backoff * 2 or 2.0)
             continue
         if resp.status_code == 400:
@@ -134,7 +134,7 @@ def post_dhan_chart_request(
             err_code = err_json.get("errorCode", "")
             if err_code in rate_limit_codes:
                 last_err_json = err_json
-                print(f"[DHAN] {err_code} rate-limit (attempt {attempt}/{_retry}) — raw={err_json}", flush=True)
+                # print(f"[DHAN] {err_code} rate-limit (attempt {attempt}/{_retry}) — raw={err_json}", flush=True)
                 extra_backoff = min(8.0, extra_backoff * 2 or 2.0)
                 continue
             raise Exception(f"400 — {err_json}")
@@ -338,11 +338,11 @@ def fetch_kite_daily_candles(
 ) -> list[dict[str, Any]]:
     FEED_API_CALL_COUNTS["kite"] += 1
     span = format_day_span(from_date.strftime("%Y-%m-%d"), to_date.strftime("%Y-%m-%d"))
-    print(
-        f"[KITE] API hit #{FEED_API_CALL_COUNTS['kite']} interval=day "
-        f"range={from_date.date()}->{to_date.date()} ({span})",
-        flush=True,
-    )
+    # print(
+        # f"[KITE] API hit #{FEED_API_CALL_COUNTS['kite']} interval=day "
+        # f"range={from_date.date()}->{to_date.date()} ({span})",
+        # flush=True,
+    # )
     candles = kite.historical_data(
         instrument_token=instrument_token,
         from_date=from_date,
@@ -361,11 +361,11 @@ def fetch_kite_intraday_candles(
 ) -> list[dict[str, Any]]:
     FEED_API_CALL_COUNTS["kite"] += 1
     span = format_day_span(from_date.strftime("%Y-%m-%d"), to_date.strftime("%Y-%m-%d"))
-    print(
-        f"[KITE] API hit #{FEED_API_CALL_COUNTS['kite']} interval={interval} "
-        f"range={from_date.date()}->{to_date.date()} ({span})",
-        flush=True,
-    )
+    # print(
+        # f"[KITE] API hit #{FEED_API_CALL_COUNTS['kite']} interval={interval} "
+        # f"range={from_date.date()}->{to_date.date()} ({span})",
+        # flush=True,
+    # )
     candles = kite.historical_data(
         instrument_token=instrument_token,
         from_date=from_date,

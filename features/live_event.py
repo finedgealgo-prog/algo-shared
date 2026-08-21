@@ -110,10 +110,10 @@ def _subscribe_live_option_token(token: str, symbol: str = '') -> None:
         from features.live_monitor_socket import _get_active_ticker_manager
         ticker_manager = _get_active_ticker_manager()
         if not ticker_manager._ticker or ticker_manager.status != 'running':
-            print(
-                f'[LIVE SUBSCRIBE SKIPPED] ticker not running — '
-                f'token={normalized_token} symbol={symbol or "-"}'
-            )
+            # print(
+                # f'[LIVE SUBSCRIBE SKIPPED] ticker not running — '
+                # f'token={normalized_token} symbol={symbol or "-"}'
+            # )
             return
         if normalized_token in getattr(ticker_manager, 'subscribed_tokens', set()):
             if symbol:
@@ -123,7 +123,7 @@ def _subscribe_live_option_token(token: str, symbol: str = '') -> None:
         ticker_manager._ticker.subscribe([subscribe_token])
         ticker_manager._ticker.set_mode(ticker_manager._ticker.MODE_LTP, [subscribe_token])
         ticker_manager.register_option_token(normalized_token, symbol)
-        print(f'[LIVE OPTION SUBSCRIBE] token={normalized_token} symbol={symbol or "-"}')
+        # print(f'[LIVE OPTION SUBSCRIBE] token={normalized_token} symbol={symbol or "-"}')
     except Exception:
         return
 
@@ -525,7 +525,7 @@ def resolve_live_entry_execution_payload(
             'symbol': leg_symbol,
             'entry_price': ltp,
             'current_option_price': ltp,
-            'entry_price_source': 'quote' if entry_price > 0 and entry_price != _safe_float(ltp_map.get(leg_token)) else 'kite_live',
+            'entry_price_source': 'quote' if ltp > 0 and ltp != _safe_float(ltp_map.get(leg_token)) else 'kite_live',
             'ltp': ltp,
             'atm_price': 0,
         }

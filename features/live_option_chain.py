@@ -209,6 +209,24 @@ def _find_atm_row(rows: list[dict], atm_strike: float) -> dict:
     return min(pool, key=lambda r: abs(_safe_float(r.get('strike')) - atm_strike))
 
 
+def _mid_price(row: dict) -> float:
+    """
+    Fallback fair-value estimate when a row's ltp is 0 — most often a
+    contract with zero OI/volume so far today, whose last_price the chain
+    builder deliberately zeroed out (Dhan returns nonsensical last_price
+    for such contracts — verified against real SENSEX far-strike REST
+    responses). bid/ask come from the same quote's depth block, a separate
+    signal not subject to that garbage-last_price bug, so their midpoint is
+    a safe stand-in for straddle-premium math instead of failing outright
+    on illiquid legs (routinely the case for SENSEX/BANKEX vs NIFTY).
+    """
+    bid = _safe_float(row.get('bid'))
+    ask = _safe_float(row.get('ask'))
+    if bid > 0 and ask > 0:
+        return round((bid + ask) / 2, 2)
+    return 0.0
+
+
 def _get_kite_rest_client(db) -> Any | None:
     """Return a configured broker REST client using the shared credential path."""
     try:
@@ -286,8 +304,8 @@ def fetch_full_chain(
     # Fast path: valid cache hit (no lock needed for read)
     _cached = _cache_get(_cache_key)
     if _cached is not None:
-        print(f'[CHAIN-TIMING] {underlying}|{expiry} fetch_full_chain cache HIT: '
-              f'{(time.perf_counter() - _fc_t0) * 1000:.1f}ms', flush=True)
+        # print(f'[CHAIN-TIMING] {underlying}|{expiry} fetch_full_chain cache HIT: '
+              # f'{(time.perf_counter() - _fc_t0) * 1000:.1f}ms', flush=True)
         return _cached
 
     # Serialize concurrent fetches for the same (underlying, expiry) key.
@@ -307,14 +325,14 @@ def fetch_full_chain(
     if not _is_fetcher:
         _wait_ev.wait(timeout=10.0)
         _cached = _cache_get(_cache_key)
-        print(f'[CHAIN-TIMING] {underlying}|{expiry} fetch_full_chain WAITED on another '
-              f'in-flight fetch: {(time.perf_counter() - _fc_t0) * 1000:.1f}ms', flush=True)
+        # print(f'[CHAIN-TIMING] {underlying}|{expiry} fetch_full_chain WAITED on another '
+              # f'in-flight fetch: {(time.perf_counter() - _fc_t0) * 1000:.1f}ms', flush=True)
         if _cached is not None:
             return _cached
         return {'CE': [], 'PE': []}
 
-    print(f'[CHAIN-TIMING] {underlying}|{expiry} fetch_full_chain cache MISS — strike_window={strike_window} '
-          f'(0 = full/unwindowed chain, every strike pays the Dhan rate gate)', flush=True)
+    # print(f'[CHAIN-TIMING] {underlying}|{expiry} fetch_full_chain cache MISS — strike_window={strike_window} '
+          # f'(0 = full/unwindowed chain, every strike pays the Dhan rate gate)', flush=True)
     # We are the fetcher — route to correct broker.
     _broker = '?'
     try:
@@ -336,8 +354,8 @@ def fetch_full_chain(
             db, underlying, expiry, spot_price, leg_id, strike_window,
         )
     finally:
-        print(f'[CHAIN-TIMING] {underlying}|{expiry} fetch_full_chain TOTAL (broker={_broker}): '
-              f'{(time.perf_counter() - _fc_t0) * 1000:.1f}ms', flush=True)
+        # print(f'[CHAIN-TIMING] {underlying}|{expiry} fetch_full_chain TOTAL (broker={_broker}): '
+              # f'{(time.perf_counter() - _fc_t0) * 1000:.1f}ms', flush=True)
         with _CHAIN_MUTEX:
             _CHAIN_FETCHING.pop(_cache_key, None)
         _wait_ev.set()
@@ -371,7 +389,7 @@ def _fetch_full_chain_from_dhan(
 
     def _dlap(label: str, _t_prev: list[float] = [_dt0]) -> None:
         now = time.perf_counter()
-        print(f'[CHAIN-TIMING]   {underlying}|{expiry} dhan.{label}: {(now - _t_prev[0]) * 1000:.1f}ms', flush=True)
+        # print(f'[CHAIN-TIMING]   {underlying}|{expiry} dhan.{label}: {(now - _t_prev[0]) * 1000:.1f}ms', flush=True)
         _t_prev[0] = now
 
     (
@@ -390,17 +408,16 @@ def _fetch_full_chain_from_dhan(
     _dlap('resolve_ws_spot')
 
     # ── 2. Contracts from active_option_tokens (broker=dhan) ──────────────────
+    # Sourced from the once-a-day in-memory snapshot (active_option_tokens only
+    # changes on the 09:00 IST daily re-seed) instead of a fresh Mongo query on
+    # every chain fetch — verified byte-identical against the direct query
+    # across 3000+ live docs before switching (see active_option_tokens_cache.py).
     contracts: list[dict] = []
     try:
-        tok_col = db._db['active_option_tokens']
-        contracts = list(tok_col.find(
-            {
-                'broker': 'dhan',
-                'instrument': str(underlying or '').strip().upper(),
-                'expiry': {'$regex': f'^{str(expiry or "").strip()[:10]}'},
-            },
-            {'_id': 0, 'strike': 1, 'option_type': 1, 'token': 1, 'tokens': 1, 'symbol': 1, 'ws_segment': 1},
-        ))
+        from features.active_option_tokens_cache import get_contracts as _get_cached_contracts  # type: ignore
+        contracts = _get_cached_contracts(
+            db, str(underlying or '').strip().upper(), str(expiry or "").strip()[:10], broker='dhan',
+        )
     except Exception as exc:
         log.warning('[DHAN CHAIN] leg=%s active_option_tokens error: %s', leg_id, exc)
     _dlap(f'mongo_contracts_query (found {len(contracts)})')
@@ -604,7 +621,7 @@ def _fetch_full_chain_from_dhan(
     # [DHAN CHAIN] chain_built print suppressed
     # _print_combined_table suppressed
     _cache_set(_cache_key, chain)
-    print(f'[CHAIN-TIMING]   {underlying}|{expiry} dhan.TOTAL: {(time.perf_counter() - _dt0) * 1000:.1f}ms', flush=True)
+    # print(f'[CHAIN-TIMING]   {underlying}|{expiry} dhan.TOTAL: {(time.perf_counter() - _dt0) * 1000:.1f}ms', flush=True)
     return chain
 
 
@@ -911,8 +928,9 @@ def _print_combined_table(
     def _emit(line: str) -> None:
         entry_print(line)
         if should_print_stdout:
-            print(line, flush=True)
+            # print(line, flush=True)
 
+            pass
     _emit(
         f'\n[LIVE CHAIN] leg={leg_id}  {underlying}  expiry={expiry}  '
         f'spot={spot_price}  strikes={len(all_strikes)}'
@@ -980,6 +998,16 @@ def select_strike_live(
         return min(pool, key=lambda r: abs(_safe_float(r.get('strike')) - target_strike))
 
     def _result(row: dict, meta: dict | None = None) -> dict:
+        # Fires exactly once per leg — only when a strike is actually being
+        # selected for a new entry — never on a pending/failed check, so this
+        # can't spam logs or add tick-loop CPU cost while a leg sits waiting.
+        print(
+            f'[ENTRY OPTION CHAIN] leg={leg_id} underlying={underlying} opt={opt} '
+            f'entry_kind={entry_kind} spot={spot_price} atm={atm} strike_parameter={strike_param_raw!r} '
+            f'→ selected strike={row.get("strike")} ltp={row.get("ltp")} token={row.get("token")} '
+            f'meta={meta or {}}',
+            flush=True,
+        )
         return {
             'strike': _safe_float(row.get('strike')),
             'ltp':    _safe_float(row.get('ltp')),
@@ -995,8 +1023,8 @@ def select_strike_live(
         multiplier = _safe_float(sp.get('Multiplier') or 0.5)
         atm_ce = _find_atm_row(ce_rows, atm)
         atm_pe = _find_atm_row(pe_rows, atm)
-        ce_ltp = _safe_float(atm_ce.get('ltp'))
-        pe_ltp = _safe_float(atm_pe.get('ltp'))
+        ce_ltp = _safe_float(atm_ce.get('ltp')) or _mid_price(atm_ce)
+        pe_ltp = _safe_float(atm_pe.get('ltp')) or _mid_price(atm_pe)
         straddle = ce_ltp + pe_ltp
         if straddle <= 0:
             log.warning('[LIVE SELECT] leg=%s straddle=0 — skipping', leg_id)

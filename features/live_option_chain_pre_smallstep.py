@@ -275,8 +275,8 @@ def fetch_full_chain(
     # Fast path: valid cache hit (no lock needed for read)
     _cached = _cache_get(_cache_key)
     if _cached is not None:
-        print(f'[CHAIN-TIMING] {underlying}|{expiry} fetch_full_chain cache HIT: '
-              f'{(time.perf_counter() - _fc_t0) * 1000:.1f}ms', flush=True)
+        # print(f'[CHAIN-TIMING] {underlying}|{expiry} fetch_full_chain cache HIT: '
+              # f'{(time.perf_counter() - _fc_t0) * 1000:.1f}ms', flush=True)
         return _cached
 
     # Serialize concurrent fetches for the same (underlying, expiry) key.
@@ -296,14 +296,14 @@ def fetch_full_chain(
     if not _is_fetcher:
         _wait_ev.wait(timeout=10.0)
         _cached = _cache_get(_cache_key)
-        print(f'[CHAIN-TIMING] {underlying}|{expiry} fetch_full_chain WAITED on another '
-              f'in-flight fetch: {(time.perf_counter() - _fc_t0) * 1000:.1f}ms', flush=True)
+        # print(f'[CHAIN-TIMING] {underlying}|{expiry} fetch_full_chain WAITED on another '
+              # f'in-flight fetch: {(time.perf_counter() - _fc_t0) * 1000:.1f}ms', flush=True)
         if _cached is not None:
             return _cached
         return {'CE': [], 'PE': []}
 
-    print(f'[CHAIN-TIMING] {underlying}|{expiry} fetch_full_chain cache MISS — strike_window={strike_window} '
-          f'(0 = full/unwindowed chain, every strike pays the Dhan rate gate)', flush=True)
+    # print(f'[CHAIN-TIMING] {underlying}|{expiry} fetch_full_chain cache MISS — strike_window={strike_window} '
+          # f'(0 = full/unwindowed chain, every strike pays the Dhan rate gate)', flush=True)
     # We are the fetcher — route to correct broker.
     _broker = '?'
     try:
@@ -325,8 +325,8 @@ def fetch_full_chain(
             db, underlying, expiry, spot_price, leg_id, strike_window,
         )
     finally:
-        print(f'[CHAIN-TIMING] {underlying}|{expiry} fetch_full_chain TOTAL (broker={_broker}): '
-              f'{(time.perf_counter() - _fc_t0) * 1000:.1f}ms', flush=True)
+        # print(f'[CHAIN-TIMING] {underlying}|{expiry} fetch_full_chain TOTAL (broker={_broker}): '
+              # f'{(time.perf_counter() - _fc_t0) * 1000:.1f}ms', flush=True)
         with _CHAIN_MUTEX:
             _CHAIN_FETCHING.pop(_cache_key, None)
         _wait_ev.set()
@@ -360,7 +360,7 @@ def _fetch_full_chain_from_dhan(
 
     def _dlap(label: str, _t_prev: list[float] = [_dt0]) -> None:
         now = time.perf_counter()
-        print(f'[CHAIN-TIMING]   {underlying}|{expiry} dhan.{label}: {(now - _t_prev[0]) * 1000:.1f}ms', flush=True)
+        # print(f'[CHAIN-TIMING]   {underlying}|{expiry} dhan.{label}: {(now - _t_prev[0]) * 1000:.1f}ms', flush=True)
         _t_prev[0] = now
 
     (
@@ -589,7 +589,7 @@ def _fetch_full_chain_from_dhan(
     # [DHAN CHAIN] chain_built print suppressed
     # _print_combined_table suppressed
     _cache_set(_cache_key, chain)
-    print(f'[CHAIN-TIMING]   {underlying}|{expiry} dhan.TOTAL: {(time.perf_counter() - _dt0) * 1000:.1f}ms', flush=True)
+    # print(f'[CHAIN-TIMING]   {underlying}|{expiry} dhan.TOTAL: {(time.perf_counter() - _dt0) * 1000:.1f}ms', flush=True)
     return chain
 
 
@@ -891,8 +891,9 @@ def _print_combined_table(
     def _emit(line: str) -> None:
         entry_print(line)
         if should_print_stdout:
-            print(line, flush=True)
+            # print(line, flush=True)
 
+            pass
     _emit(
         f'\n[LIVE CHAIN] leg={leg_id}  {underlying}  expiry={expiry}  '
         f'spot={spot_price}  strikes={len(all_strikes)}'

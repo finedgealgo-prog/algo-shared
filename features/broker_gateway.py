@@ -53,7 +53,7 @@ def _active_broker() -> str:
             try:
                 cfg = _db._db['kite_market_config'].find_one({'enabled': True}) or {}
                 name = str(cfg.get('broker') or 'kite').strip().lower()
-                print(f'[ACTIVE BROKER] resolved={name!r} from kite_market_config enabled doc (pid={os.getpid()})')
+                # print(f'[ACTIVE BROKER] resolved={name!r} from kite_market_config enabled doc (pid={os.getpid()})')
             finally:
                 _db.close()
         except Exception:
@@ -189,6 +189,19 @@ class _BrokerTickerProxy:
         return getattr(self._delegate, 'ask_map', {})
 
     @property
+    def bid_qty_map(self):
+        # Size behind bid_map's price — see dhan_ticker.py's depth parsing and
+        # CentralTickClient's changed_bid_qty_map relay. Empty on Kite (no
+        # equivalent tracked) or the direct dhan_ticker_manager path before it's
+        # ticked; callers (e.g. DhanAdapter.quote()'s MPP depth walk) must treat
+        # missing/zero here as "coverage unknown," never as "zero size resting."
+        return getattr(self._delegate, 'bid_qty_map', {})
+
+    @property
+    def ask_qty_map(self):
+        return getattr(self._delegate, 'ask_qty_map', {})
+
+    @property
     def ltp_ts_map(self):
         return getattr(self._delegate, 'ltp_ts_map', {})
 
@@ -231,6 +244,13 @@ broker_ticker_manager = _BrokerTickerProxy()
 # All functions have the same signature as kite_broker_ws equivalents.
 
 def get_broker_ltp_map() -> dict[str, float]:
+    if broker_ticker_manager._central is not None:
+        # Central-tick mode (algo.trade / algo.simulator): the per-process
+        # dhan_ticker_manager/kite ticker_manager singletons below are never
+        # started here — only algo.websocket owns the real broker WS. Reading
+        # them directly always returns {} in this mode; route through the
+        # proxy to the shared CentralTickClient instead.
+        return dict(broker_ticker_manager.ltp_map or {})
     if _active_broker() == 'dhan':
         from features.dhan_broker_ws import get_ltp_map  # type: ignore
         return get_ltp_map()
@@ -963,6 +983,14 @@ def broker_extract_instrument_tokens(positions: list[dict]) -> list[int]:
 
 
 def broker_register_user_tokens(user_id: str, tokens: list) -> bool:
+    if broker_ticker_manager._central is not None:
+        # Central-tick mode: subscribing on the local per-process ticker is a
+        # no-op (it's never started here) — POST to the hub via the proxy so
+        # the real broker WS actually subscribes these tokens.
+        str_ids = [str(t) for t in (tokens or []) if t]
+        if str_ids:
+            broker_ticker_manager.subscribe_tokens(str_ids)
+        return True
     if _active_broker() == 'dhan':
         from features.dhan_broker_ws import register_user_tokens  # type: ignore
         return register_user_tokens(user_id, tokens)
@@ -980,6 +1008,8 @@ def broker_unregister_user(user_id: str) -> None:
 
 
 def broker_refresh_user_tokens(user_id: str, new_tokens: list) -> bool:
+    if broker_ticker_manager._central is not None:
+        return broker_register_user_tokens(user_id, new_tokens)
     if _active_broker() == 'dhan':
         from features.dhan_broker_ws import refresh_user_tokens  # type: ignore
         return refresh_user_tokens(user_id, new_tokens)
@@ -988,6 +1018,9 @@ def broker_refresh_user_tokens(user_id: str, new_tokens: list) -> bool:
 
 
 def broker_add_tick_listener(listener) -> bool:
+    if broker_ticker_manager._central is not None:
+        broker_ticker_manager.add_tick_listener(listener)
+        return True
     if _active_broker() == 'dhan':
         from features.dhan_broker_ws import add_tick_listener  # type: ignore
         return add_tick_listener(listener)
@@ -996,6 +1029,9 @@ def broker_add_tick_listener(listener) -> bool:
 
 
 def broker_remove_tick_listener(listener) -> None:
+    if broker_ticker_manager._central is not None:
+        broker_ticker_manager.remove_tick_listener(listener)
+        return
     if _active_broker() == 'dhan':
         from features.dhan_broker_ws import remove_tick_listener  # type: ignore
         remove_tick_listener(listener)
@@ -1008,6 +1044,19 @@ def broker_wait_for_tokens_ltp(
     tokens: list,
     timeout_seconds: float = 2.0,
 ) -> dict[str, float]:
+    if broker_ticker_manager._central is not None:
+        import time as _time
+        str_toks = [str(t) for t in (tokens or []) if t]
+        if not str_toks:
+            return {}
+        deadline = _time.monotonic() + timeout_seconds
+        while _time.monotonic() < deadline:
+            ltp_map = broker_ticker_manager.ltp_map
+            if all(ltp_map.get(t) for t in str_toks):
+                return {t: float(ltp_map[t]) for t in str_toks if ltp_map.get(t)}
+            _time.sleep(0.05)
+        ltp_map = broker_ticker_manager.ltp_map
+        return {t: float(ltp_map[t]) for t in str_toks if ltp_map.get(t)}
     if _active_broker() == 'dhan':
         from features.dhan_broker_ws import wait_for_tokens_ltp  # type: ignore
         return wait_for_tokens_ltp(tokens, timeout_seconds)

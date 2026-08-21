@@ -178,22 +178,22 @@ class LazyLegRegistry:
 # ─── Demo ─────────────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
-    print("=" * 65)
-    print("Re-Entry & Lazy Leg Demo")
-    print("=" * 65)
+    # print("=" * 65)
+    # print("Re-Entry & Lazy Leg Demo")
+    # print("=" * 65)
 
     # ── Re-entry types ────────────────────────────────────────────
-    print("\n1. Re-entry builder outputs")
-    print("-" * 45)
-    print("RE-ASAP (2x):        ", re_asap(2))
-    print("RE-ASAP Reverse (1x):", re_asap_reverse(1))
-    print("RE-COST (1x):        ", re_cost(1))
-    print("RE-MOMENTUM (1x):    ", re_momentum(1))
-    print("Lazy Leg → lazy1:    ", re_lazy_leg("lazy1"))
+    # print("\n1. Re-entry builder outputs")
+    # print("-" * 45)
+    # print("RE-ASAP (2x):        ", re_asap(2))
+    # print("RE-ASAP Reverse (1x):", re_asap_reverse(1))
+    # print("RE-COST (1x):        ", re_cost(1))
+    # print("RE-MOMENTUM (1x):    ", re_momentum(1))
+    # print("Lazy Leg → lazy1:    ", re_lazy_leg("lazy1"))
 
     # ── Lazy Leg Registry — matches sample_backtest_request.json ──
-    print("\n\n2. LazyLegRegistry (matching sample_backtest_request.json)")
-    print("-" * 65)
+    # print("\n\n2. LazyLegRegistry (matching sample_backtest_request.json)")
+    # print("-" * 65)
 
     registry = LazyLegRegistry()
 
@@ -226,11 +226,11 @@ if __name__ == "__main__":
     ))
 
     idle = registry.build()
-    print(json.dumps(idle, indent=2))
+    # print(json.dumps(idle, indent=2))
 
     # ── How to use in a main leg ───────────────────────────────────
-    print("\n\n3. Main leg referencing lazy1 via re_lazy_leg()")
-    print("-" * 65)
+    # print("\n\n3. Main leg referencing lazy1 via re_lazy_leg()")
+    # print("-" * 65)
 
     main_leg = build_leg(
         position=PositionType.SELL,
@@ -243,6 +243,6 @@ if __name__ == "__main__":
         leg_reentry_sl=re_asap(count=2),
         leg_reentry_tp=re_lazy_leg("lazy1"),   # ← triggers lazy1 on target hit
     )
-    print(json.dumps(main_leg, indent=2))
+    # print(json.dumps(main_leg, indent=2))
 
-    print(f"\n  Registry: {registry}  ({len(registry)} lazy legs)")
+    # print(f"\n  Registry: {registry}  ({len(registry)} lazy legs)")

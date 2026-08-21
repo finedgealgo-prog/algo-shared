@@ -276,7 +276,7 @@ class LiveMonitorService:
 
     def start(self, loop: asyncio.AbstractEventLoop) -> None:
         if self._running:
-            print('[LiveMonitor] already running — start() ignored')
+            # print('[LiveMonitor] already running — start() ignored')
             return
         self._loop    = loop
         self._running = True
@@ -288,21 +288,22 @@ class LiveMonitorService:
         # Open persistent DB connection
         from features.mongo_data import MongoData
         self._db = MongoData()
-        print('[LiveMonitor] persistent DB connection opened')
+        # print('[LiveMonitor] persistent DB connection opened')
 
         # Start asyncio processing coroutine
         self._task = loop.create_task(self._process_loop(), name='live-monitor')
-        print('[LiveMonitor] background task created')
+        # print('[LiveMonitor] background task created')
 
         # Attach Kite listener if credentials already available
         from features.broker_gateway import broker_add_tick_listener as add_tick_listener, broker_is_configured as is_configured
         if is_configured():
             add_tick_listener(self._on_kite_tick)
-            print('[LiveMonitor] Kite tick listener registered at startup')
+            # print('[LiveMonitor] Kite tick listener registered at startup')
             self._bootstrap_kite_tokens_from_cache()
         else:
-            print('[LiveMonitor] Kite not configured yet — call POST /kite/config')
+            # print('[LiveMonitor] Kite not configured yet — call POST /kite/config')
 
+            pass
     def attach_kite_listener(self) -> None:
         """
         Called after Kite credentials are set (POST /kite/config or /live/start).
@@ -310,7 +311,7 @@ class LiveMonitorService:
         """
         from features.broker_gateway import broker_add_tick_listener as add_tick_listener
         add_tick_listener(self._on_kite_tick)
-        print('[LiveMonitor] Kite tick listener attached — monitoring active')
+        # print('[LiveMonitor] Kite tick listener attached — monitoring active')
         self._bootstrap_kite_tokens_from_cache()
 
     def stop(self) -> None:
@@ -333,7 +334,7 @@ class LiveMonitorService:
         self._trade_user_map = {}
         self._leg_token_map = {}
         self._cache_loaded_at = 0.0
-        print('[LiveMonitor] stopped')
+        # print('[LiveMonitor] stopped')
 
     # ── Kite tick receiver (KiteTicker thread → asyncio queue) ────────────────
 
@@ -359,7 +360,7 @@ class LiveMonitorService:
         Consecutive ticks are merged (latest price per token wins) so we
         always act on the freshest snapshot even during bursts.
         """
-        print('[LiveMonitor] process loop started — waiting for Kite ticks')
+        # print('[LiveMonitor] process loop started — waiting for Kite ticks')
         while self._running:
             try:
                 # ── Wait for first tick ───────────────────────────────────
@@ -387,7 +388,7 @@ class LiveMonitorService:
                 cache_age = time.monotonic() - self._cache_loaded_at
                 if cache_age >= CACHE_TTL_SECONDS or not self._trades_cache:
                     # Cache expired — reload in thread pool (blocks DB read)
-                    print(f'[LiveMonitor] cache refresh (age={cache_age:.1f}s)')
+                    # print(f'[LiveMonitor] cache refresh (age={cache_age:.1f}s)')
                     await self._loop.run_in_executor(
                         self._executor, self._reload_cache
                     )
@@ -409,17 +410,17 @@ class LiveMonitorService:
                 now = time.monotonic()
                 if now - self._last_stat_print >= 60.0:
                     self._last_stat_print = now
-                    print(
-                        f'[LiveMonitor STATS] '
-                        f'ticks_received={self._ticks_received} '
-                        f'ticks_processed={self._ticks_processed} '
-                        f'actions_total={self._actions_total} '
-                        f'live_trades={trade_count} '
-                        f'cache_age={cache_age:.1f}s'
-                    )
+                    # print(
+                        # f'[LiveMonitor STATS] '
+                        # f'ticks_received={self._ticks_received} '
+                        # f'ticks_processed={self._ticks_processed} '
+                        # f'actions_total={self._actions_total} '
+                        # f'live_trades={trade_count} '
+                        # f'cache_age={cache_age:.1f}s'
+                    # )
 
             except asyncio.CancelledError:
-                print('[LiveMonitor] process loop cancelled')
+                # print('[LiveMonitor] process loop cancelled')
                 break
             except Exception as exc:
                 log.exception('[LiveMonitor] process_loop error: %s', exc)
@@ -543,11 +544,11 @@ class LiveMonitorService:
             self._sync_kite_tokens(active_tokens)
 
             elapsed_ms = (time.perf_counter() - t0) * 1000
-            print(
-                f'[LiveMonitor CACHE] trades={len(trades_ready)} '
-                f'open_legs={total_legs} '
-                f'load_time={elapsed_ms:.1f}ms'
-            )
+            # print(
+                # f'[LiveMonitor CACHE] trades={len(trades_ready)} '
+                # f'open_legs={total_legs} '
+                # f'load_time={elapsed_ms:.1f}ms'
+            # )
 
         except Exception as exc:
             log.exception('[LiveMonitor] _reload_cache error: %s', exc)
@@ -565,7 +566,7 @@ class LiveMonitorService:
             if _is_history_ref(item) and str(item).strip()
         ]
         if not ref_ids:
-            print(f'[LiveMonitor HISTORY REFS] trade_id={trade_id} legs_refs=0 open_history_matches=0 tokens=-')
+            # print(f'[LiveMonitor HISTORY REFS] trade_id={trade_id} legs_refs=0 open_history_matches=0 tokens=-')
             return {}
 
         object_ids: list[ObjectId] = []
@@ -591,20 +592,21 @@ class LiveMonitorService:
             if ref_key:
                 by_ref[ref_key] = doc
 
-        print(
-            f'[LiveMonitor HISTORY REFS] trade_id={trade_id} '
-            f'legs_refs={len(ref_ids)} open_history_matches={len(by_ref)} '
-            f'tokens={",".join(str((doc or {}).get("token") or "-") for doc in by_ref.values()) or "-"}'
-        )
+        # print(
+            # f'[LiveMonitor HISTORY REFS] trade_id={trade_id} '
+            # f'legs_refs={len(ref_ids)} open_history_matches={len(by_ref)} '
+            # f'tokens={",".join(str((doc or {}).get("token") or "-") for doc in by_ref.values()) or "-"}'
+        # )
         for doc in docs:
-            print(
-                f'[OPEN LEG TOKEN] trade_id={trade_id} '
-                f'history_id={str(doc.get("_id") or "").strip() or "-"} '
-                f'leg_id={str(doc.get("leg_id") or doc.get("id") or "").strip() or "-"} '
-                f'token={str(doc.get("token") or doc.get("instrument_token") or "").strip() or "-"} '
-                f'symbol={str(doc.get("symbol") or "-").strip() or "-"} '
-                f'exit_trade={"YES" if doc.get("exit_trade") else "NO"}'
-            )
+            # print(
+                # f'[OPEN LEG TOKEN] trade_id={trade_id} '
+                # f'history_id={str(doc.get("_id") or "").strip() or "-"} '
+                # f'leg_id={str(doc.get("leg_id") or doc.get("id") or "").strip() or "-"} '
+                # f'token={str(doc.get("token") or doc.get("instrument_token") or "").strip() or "-"} '
+                # f'symbol={str(doc.get("symbol") or "-").strip() or "-"} '
+                # f'exit_trade={"YES" if doc.get("exit_trade") else "NO"}'
+            # )
+            pass
         return by_ref
 
     def _seed_leg_sl_tp_prices(self, trades: list[dict]) -> None:
@@ -762,15 +764,15 @@ class LiveMonitorService:
             active_tokens  = result.get('subscribe_tokens') or []
 
             # ── Always print per-tick summary ─────────────────────────────
-            print(
-                f'[TICK CHECK] '
-                f'time={elapsed_ms:.2f}ms '
-                f'trades={len(self._trades_cache)} '
-                f'tokens_in={len(ltp_map)} '
-                f'positions_checked={len(open_pos)} '
-                f'actions={len(actions)} '
-                f'sl_tp_hits={len(hit_ids)}'
-            )
+            # print(
+                # f'[TICK CHECK] '
+                # f'time={elapsed_ms:.2f}ms '
+                # f'trades={len(self._trades_cache)} '
+                # f'tokens_in={len(ltp_map)} '
+                # f'positions_checked={len(open_pos)} '
+                # f'actions={len(actions)} '
+                # f'sl_tp_hits={len(hit_ids)}'
+            # )
 
             # ── Print each action taken ───────────────────────────────────
             for action in actions:
@@ -779,12 +781,12 @@ class LiveMonitorService:
                     ltp_map,
                     self._leg_token_map,
                 )
-                print(f'  [ACTION] {display_action}')
+                # print(f'  [ACTION] {display_action}')
 
             # ── Print SL/TP hits ──────────────────────────────────────────
             for hit_id in hit_ids:
                 uid = self._trade_user_map.get(str(hit_id), '?')
-                print(f'  [HIT] trade_id={hit_id} user={uid}')
+                # print(f'  [HIT] trade_id={hit_id} user={uid}')
 
             self._actions_total += len(actions)
 
@@ -808,7 +810,7 @@ class LiveMonitorService:
 
             # ── Force cache refresh if positions changed (SL/TP hit) ──────
             if hit_ids:
-                print(f'[LiveMonitor] SL/TP hit — forcing cache refresh on next tick')
+                # print(f'[LiveMonitor] SL/TP hit — forcing cache refresh on next tick')
                 self._cache_loaded_at = 0.0   # expire cache immediately
 
         except Exception as exc:
@@ -830,10 +832,10 @@ class LiveMonitorService:
         # Also sync the entry-monitor user — it registers tokens at entry time
         # but never cleans them up on SL/TP hit, causing stale Kite subscriptions.
         refresh_user_tokens('__live_entry_option__', num_toks)
-        print(
-            f'[LiveMonitor TOKEN SYNC] owner=__live_monitor__+__live_entry_option__ '
-            f'count={len(num_toks)} tokens={",".join(str(tok) for tok in num_toks) or "-"}'
-        )
+        # print(
+            # f'[LiveMonitor TOKEN SYNC] owner=__live_monitor__+__live_entry_option__ '
+            # f'count={len(num_toks)} tokens={",".join(str(tok) for tok in num_toks) or "-"}'
+        # )
 
     def _bootstrap_register_kite_tokens(self, active_token_strs: list[str]) -> None:
         """
@@ -844,13 +846,13 @@ class LiveMonitorService:
         positions = [{'token': t} for t in active_token_strs]
         num_toks = extract_instrument_tokens(positions)
         if not num_toks:
-            print('[LiveMonitor BOOTSTRAP REGISTER] owner=__live_monitor__ count=0 tokens=-')
+            # print('[LiveMonitor BOOTSTRAP REGISTER] owner=__live_monitor__ count=0 tokens=-')
             return
         register_user_tokens('__live_monitor__', num_toks)
-        print(
-            f'[LiveMonitor BOOTSTRAP REGISTER] owner=__live_monitor__ '
-            f'count={len(num_toks)} tokens={",".join(str(tok) for tok in num_toks)}'
-        )
+        # print(
+            # f'[LiveMonitor BOOTSTRAP REGISTER] owner=__live_monitor__ '
+            # f'count={len(num_toks)} tokens={",".join(str(tok) for tok in num_toks)}'
+        # )
 
     def _bootstrap_kite_tokens_from_cache(self) -> None:
         """
@@ -858,17 +860,17 @@ class LiveMonitorService:
         subscribe their tokens before the first market tick arrives.
         """
         if not self._db:
-            print('[LiveMonitor BOOTSTRAP] skipped reason=db_not_ready')
+            # print('[LiveMonitor BOOTSTRAP] skipped reason=db_not_ready')
             return
         try:
             self._reload_cache()
             active_tokens = self._collect_active_cache_tokens()
             self._bootstrap_register_kite_tokens(active_tokens)
-            print(
-                f'[LiveMonitor BOOTSTRAP] trades={len(self._trades_cache)} '
-                f'open_leg_tokens={len(active_tokens)} '
-                f'tokens={",".join(active_tokens) or "-"}'
-            )
+            # print(
+                # f'[LiveMonitor BOOTSTRAP] trades={len(self._trades_cache)} '
+                # f'open_leg_tokens={len(active_tokens)} '
+                # f'tokens={",".join(active_tokens) or "-"}'
+            # )
         except Exception as exc:
             log.exception('[LiveMonitor] bootstrap token sync error: %s', exc)
 
@@ -949,7 +951,7 @@ class LiveMonitorService:
                         payload['actions_taken']     = actions_taken
                         hit_msg = _build_message('execute_order', 'SL/Target hit', payload)
                         await _broadcast_user_channel_message(uid, 'execute-orders', hit_msg)
-                        print(f'[BROADCAST] execute_order SL/TGT user={uid} trades={len(records)}')
+                        # print(f'[BROADCAST] execute_order SL/TGT user={uid} trades={len(records)}')
             except Exception as exc:
                 log.warning('[LiveMonitor] hit broadcast error: %s', exc)
 

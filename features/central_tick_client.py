@@ -100,6 +100,12 @@ class CentralTickClient:
         # Only ever non-empty for F&O option legs (RESP_FULL packets).
         self.bid_map:           dict[str, float] = {}
         self.ask_map:           dict[str, float] = {}
+        # Size behind that best bid/ask — relayed from changed_bid_qty_map/changed_ask_qty_map,
+        # same source/scope as bid_map/ask_map above. Lets a central-tick consumer (e.g.
+        # dhan_broker.py's DhanAdapter.quote()) know how much quantity a live price actually
+        # covers, not just that a price exists — see live_order_manager.py's _walk_depth_for_qty.
+        self.bid_qty_map:       dict[str, int]   = {}
+        self.ask_qty_map:       dict[str, int]   = {}
         self.ltp_ts_map:        dict[str, str]   = {}   # token -> ISO ts of last tick, mirrors dhan_ticker
         self._listeners:        list             = []
         self.status:            str              = "stopped"
@@ -281,6 +287,8 @@ class CentralTickClient:
         changed_oi:  dict[str, float] = data.get("changed_oi_map")  or {}
         changed_bid: dict[str, float] = data.get("changed_bid_map") or {}
         changed_ask: dict[str, float] = data.get("changed_ask_map") or {}
+        changed_bid_qty: dict[str, int] = data.get("changed_bid_qty_map") or {}
+        changed_ask_qty: dict[str, int] = data.get("changed_ask_qty_map") or {}
         now_ts       = str(data.get("now_ts") or datetime.now(IST).strftime("%Y-%m-%dT%H:%M:%S"))
         trade_date   = now_ts[:10]
         now_minute   = now_ts[:16]
@@ -302,6 +310,10 @@ class CentralTickClient:
             self.bid_map.update(changed_bid)
         if changed_ask:
             self.ask_map.update(changed_ask)
+        if changed_bid_qty:
+            self.bid_qty_map.update(changed_bid_qty)
+        if changed_ask_qty:
+            self.ask_qty_map.update(changed_ask_qty)
         self.tick_count += len(changed_ltp)
 
         # ── 2. Dispatch to live_tick_dispatcher — FIRST PRIORITY ──────────────

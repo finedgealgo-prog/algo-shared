@@ -39,6 +39,7 @@ _state: dict = {
     "expiries_by_instrument": {},    # instrument -> sorted [expiry, ...] (>= that day's trade date)
     "doc_by_contract": {},           # (instrument, expiry, strike, option_type) -> full doc
     "segment_by_broker_token": {},   # (broker, token) -> ws_segment
+    "contracts_by_instrument_expiry": {},  # (instrument, expiry) -> [doc, ...] (all brokers, unfiltered by strike/option_type)
 }
 
 
@@ -52,10 +53,11 @@ def _refresh_if_stale(db) -> None:
         expiries_by_instrument: dict[str, set] = {}
         doc_by_contract: dict = {}
         segment_by_broker_token: dict = {}
+        contracts_by_instrument_expiry: dict = {}
         cursor = db._db["active_option_tokens"].find(
             {"expiry": {"$gte": today}},
-            {"instrument": 1, "expiry": 1, "strike": 1, "option_type": 1,
-             "token": 1, "ws_segment": 1, "broker": 1, "symbol": 1, "lot_size": 1, "_id": 0},
+            {"instrument": 1, "expiry": 1, "strike": 1, "option_type": 1, "token": 1,
+             "tokens": 1, "ws_segment": 1, "broker": 1, "symbol": 1, "lot_size": 1, "_id": 0},
         )
         for doc in cursor:
             instrument = str(doc.get("instrument") or "")
@@ -64,6 +66,7 @@ def _refresh_if_stale(db) -> None:
             token = str(doc.get("token") or "")
             if instrument and expiry:
                 expiries_by_instrument.setdefault(instrument, set()).add(expiry)
+                contracts_by_instrument_expiry.setdefault((instrument, expiry), []).append(doc)
                 strike = doc.get("strike")
                 option_type = str(doc.get("option_type") or "")
                 if strike is not None and option_type:
@@ -73,6 +76,7 @@ def _refresh_if_stale(db) -> None:
         _state["expiries_by_instrument"] = {k: sorted(v) for k, v in expiries_by_instrument.items()}
         _state["doc_by_contract"] = doc_by_contract
         _state["segment_by_broker_token"] = segment_by_broker_token
+        _state["contracts_by_instrument_expiry"] = contracts_by_instrument_expiry
         _state["date"] = today
 
 
@@ -90,3 +94,17 @@ def get_ws_segments_bulk(db, broker: str, tokens: list[str], default_segment: st
     _refresh_if_stale(db)
     by_token = _state["segment_by_broker_token"]
     return {t: (by_token.get((broker, t)) or default_segment) for t in tokens}
+
+
+def get_contracts(db, instrument: str, expiry: str, broker: str | None = None) -> list[dict]:
+    """All active_option_tokens docs for (instrument, expiry), optionally filtered by broker.
+
+    Mirrors a direct `find({'instrument': ..., 'expiry': {'$regex': f'^{expiry}'}, ...})` —
+    safe because active_option_tokens.expiry is always a plain 10-char 'YYYY-MM-DD' string
+    (verified against live data), so the regex prefix match is exactly the dict-key match here.
+    """
+    _refresh_if_stale(db)
+    docs = _state["contracts_by_instrument_expiry"].get((str(instrument), str(expiry)), [])
+    if broker is None:
+        return docs
+    return [d for d in docs if str(d.get("broker") or "") == broker]

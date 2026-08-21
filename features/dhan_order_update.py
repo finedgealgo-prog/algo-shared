@@ -114,7 +114,7 @@ class _DhanOrderUpdateConnection:
             ws.send(json.dumps(login_msg))
             self.status = "running"
             self.error_msg = ""
-            print(f"[DHAN ORDER UPDATE] connected client_id={client_id}", flush=True)
+            # print(f"[DHAN ORDER UPDATE] connected client_id={client_id}", flush=True)
 
         def _on_message(ws, message):
             try:
@@ -149,8 +149,9 @@ class _DhanOrderUpdateConnection:
             logger.warning("[DHAN ORDER UPDATE] client_id=%s error: %s", client_id, error)
 
         def _on_close(ws, code, msg):
-            print(f"[DHAN ORDER UPDATE] client_id={client_id} closed code={code} msg={msg}", flush=True)
+            # print(f"[DHAN ORDER UPDATE] client_id={client_id} closed code={code} msg={msg}", flush=True)
 
+            pass
         retry_delay = 5
         while not self._stopped:
             try:
@@ -167,7 +168,7 @@ class _DhanOrderUpdateConnection:
             if self._stopped:
                 break
             self.status = "reconnecting"
-            print(f"[DHAN ORDER UPDATE] client_id={client_id} disconnected — reconnecting in {retry_delay}s...", flush=True)
+            # print(f"[DHAN ORDER UPDATE] client_id={client_id} disconnected — reconnecting in {retry_delay}s...", flush=True)
             time.sleep(retry_delay)
             retry_delay = min(retry_delay * 2, 60)
         self.status = "stopped"
@@ -226,7 +227,8 @@ class _DhanOrderUpdatePool:
             for cid, conn in idle_conns:
                 conn.stop()
             if idle_conns:
-                print(f"[DHAN ORDER UPDATE] swept idle accounts: {[cid for cid, _ in idle_conns]}", flush=True)
+                # print(f"[DHAN ORDER UPDATE] swept idle accounts: {[cid for cid, _ in idle_conns]}", flush=True)
 
 
+                pass
 dhan_order_update_pool = _DhanOrderUpdatePool()

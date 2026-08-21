@@ -195,7 +195,7 @@ def _prewarm_equity_master() -> None:
         from features.execution_socket import _get_dhan_fno_master, _FNO_MASTER_CACHE
         _get_dhan_fno_master()  # populates _FNO_MASTER_CACHE["equity_ids"] as a side effect
         equity_count = len(_FNO_MASTER_CACHE.get("equity_ids") or {})
-        print(f"[DHAN TICKER] equity scrip-master prewarmed equities={equity_count}")
+        # print(f"[DHAN TICKER] equity scrip-master prewarmed equities={equity_count}")
     except Exception as exc:
         logger.warning("[dhan_ticker] equity scrip-master prewarm error: %s", exc)
 
@@ -311,21 +311,22 @@ class _DhanTickerManager:
             )
             if resp.status_code == 200:
                 data = resp.json()
-                print(
-                    f"[DHAN TICKER] Token valid ✓ "
-                    f"client_id={data.get('dhanClientId')} "
-                    f"token_validity={data.get('tokenValidity')} "
-                    f"active_segment={data.get('activeSegment')} "
-                    f"data_plan={data.get('dataPlan')} "
-                    f"data_validity={data.get('dataValidity')}"
-                )
+                # print(
+                    # f"[DHAN TICKER] Token valid ✓ "
+                    # f"client_id={data.get('dhanClientId')} "
+                    # f"token_validity={data.get('tokenValidity')} "
+                    # f"active_segment={data.get('activeSegment')} "
+                    # f"data_plan={data.get('dataPlan')} "
+                    # f"data_validity={data.get('dataValidity')}"
+                # )
                 data_plan = str(data.get("dataPlan") or "").strip()
                 if data_plan.lower() in ("deactive", "inactive", "na", ""):
-                    print(
-                        "[DHAN TICKER] WARNING: dataPlan is inactive — "
-                        "Live Market Feed WebSocket requires an active Dhan Data Plan. "
-                        "Subscribe at web.dhan.co → Data APIs"
-                    )
+                    # print(
+                        # "[DHAN TICKER] WARNING: dataPlan is inactive — "
+                        # "Live Market Feed WebSocket requires an active Dhan Data Plan. "
+                        # "Subscribe at web.dhan.co → Data APIs"
+                    # )
+                    pass
                 return {"ok": True, "profile": data}
             else:
                 return {"ok": False, "message": f"Profile API {resp.status_code}: {resp.text[:200]}"}
@@ -341,7 +342,7 @@ class _DhanTickerManager:
             if not cfg:
                 self.status    = "error"
                 self.error_msg = "No enabled dhan config in kite_market_config"
-                print("[DHAN TICKER START FAIL] reason=no_enabled_dhan_config")
+                # print("[DHAN TICKER START FAIL] reason=no_enabled_dhan_config")
                 return {"ok": False, "message": self.error_msg}
 
             user_id      = str(cfg.get("user_id") or cfg.get("dhan_client_id") or "").strip()
@@ -352,8 +353,8 @@ class _DhanTickerManager:
             if not user_id or not access_token:
                 self.status    = "error"
                 self.error_msg = "user_id or access_token missing in kite_market_config (broker=dhan)"
-                print("[DHAN TICKER START FAIL] reason=missing_credentials "
-                      f"has_user_id={bool(user_id)} has_token={bool(access_token)}")
+                # print("[DHAN TICKER START FAIL] reason=missing_credentials "
+                      # f"has_user_id={bool(user_id)} has_token={bool(access_token)}")
                 return {"ok": False, "message": self.error_msg}
 
             # Validate token + print user info
@@ -361,7 +362,7 @@ class _DhanTickerManager:
             if not validation["ok"]:
                 self.status    = "error"
                 self.error_msg = validation["message"]
-                print(f"[DHAN TICKER START FAIL] token_invalid: {self.error_msg}")
+                # print(f"[DHAN TICKER START FAIL] token_invalid: {self.error_msg}")
                 return {"ok": False, "message": self.error_msg}
 
             # Load spot tokens from DB
@@ -388,10 +389,10 @@ class _DhanTickerManager:
             self.status        = "connecting"
             self.started_at    = datetime.now().isoformat()
 
-            print(
-                f"[DHAN TICKER START] user_id={user_id} "
-                f"spot={len(active_spot_tokens)} options=0"
-            )
+            # print(
+                # f"[DHAN TICKER START] user_id={user_id} "
+                # f"spot={len(active_spot_tokens)} options=0"
+            # )
 
             threading.Thread(
                 target=self._run_ws,
@@ -460,7 +461,7 @@ class _DhanTickerManager:
                         pass
                 entry["ws"]      = None
                 entry["started"] = False
-        print("[DHAN TICKER STOP]")
+        # print("[DHAN TICKER STOP]")
         return {"ok": True, "message": "stopped"}
 
     def restart(self, db) -> dict:
@@ -608,7 +609,7 @@ class _DhanTickerManager:
 
         configured = self._load_prewarm_instruments(db)
         if not configured:
-            print("[DHAN CHAIN FEED] prewarm skipped — no instruments configured in algo_subscribe_index")
+            # print("[DHAN CHAIN FEED] prewarm skipped — no instruments configured in algo_subscribe_index")
             return
 
         today = datetime.now().strftime("%Y-%m-%d")
@@ -616,10 +617,10 @@ class _DhanTickerManager:
         active_set = set(underlyings) if underlyings else set()
         index_underlyings = [u for u in configured if not active_set or u in active_set]
         if not index_underlyings:
-            print(f"[DHAN CHAIN FEED] prewarm skipped — configured={configured} not in active spot tokens={list(active_set)}")
+            # print(f"[DHAN CHAIN FEED] prewarm skipped — configured={configured} not in active spot tokens={list(active_set)}")
             return
 
-        print(f"[DHAN CHAIN FEED] prewarm instruments={index_underlyings}")
+        # print(f"[DHAN CHAIN FEED] prewarm instruments={index_underlyings}")
 
         for underlying in index_underlyings:
             try:
@@ -650,7 +651,8 @@ class _DhanTickerManager:
                         logger.warning("[DHAN CHAIN FEED] prewarm error underlying=%s expiry=%s: %s", underlying, expiry, exc)
 
                 if total_tokens:
-                    print(f"[DHAN CHAIN FEED] prewarmed {underlying} expiries={len(expiries)} total_tokens={total_tokens}")
+                    # print(f"[DHAN CHAIN FEED] prewarmed {underlying} expiries={len(expiries)} total_tokens={total_tokens}")
+                    pass
             except Exception as exc:
                 logger.warning("[DHAN CHAIN FEED] prewarm error underlying=%s: %s", underlying, exc)
 
@@ -679,7 +681,7 @@ class _DhanTickerManager:
             logger.warning("[DHAN STOCK SPOT PREWARM] instrument list error: %s", exc)
             return
         if not stocks:
-            print("[DHAN STOCK SPOT PREWARM] skipped — no stock instruments found in active_option_tokens")
+            # print("[DHAN STOCK SPOT PREWARM] skipped — no stock instruments found in active_option_tokens")
             return
 
         try:
@@ -699,7 +701,7 @@ class _DhanTickerManager:
                     subscribed += 1
             except Exception as exc:
                 logger.warning("[DHAN STOCK SPOT PREWARM] error underlying=%s: %s", underlying, exc)
-        print(f"[DHAN STOCK SPOT PREWARM] subscribed {subscribed}/{len(stocks)} stock spot tokens")
+        # print(f"[DHAN STOCK SPOT PREWARM] subscribed {subscribed}/{len(stocks)} stock spot tokens")
 
     def warm_chain_tokens(self, security_ids: list[str], exchange: str = "NSE_FNO") -> None:
         """
@@ -737,8 +739,8 @@ class _DhanTickerManager:
         self.chain_subscribed_tokens.update(new_ids)
         self._ensure_chain_connection_started(idx)
         ws = self._chain_pool[idx].get("ws")
-        print(f"[DHAN CHAIN FEED DEBUG] warm_chain_tokens exchange={exchange} idx={idx} "
-              f"ws_set={ws is not None} new_ids_count={len(new_ids)} sample={new_ids[:3]}")
+        # print(f"[DHAN CHAIN FEED DEBUG] warm_chain_tokens exchange={exchange} idx={idx} "
+              # f"ws_set={ws is not None} new_ids_count={len(new_ids)} sample={new_ids[:3]}")
         if ws:
             self._send_chain_subscribe(ws, new_ids, exchange)
         # else: connection still coming up — _on_open subscribes everything in
@@ -753,8 +755,8 @@ class _DhanTickerManager:
         if len(self._chain_pool) < MAX_CHAIN_POOL_SIZE:
             self._chain_pool.append({"ws": None, "started": False, "tokens_by_exchange": {}, "count": 0})
             new_idx = len(self._chain_pool) - 1
-            print(f"[DHAN CHAIN FEED] opening chain connection #{new_idx + 1} "
-                  f"(pool now {len(self._chain_pool)}/{MAX_CHAIN_POOL_SIZE})")
+            # print(f"[DHAN CHAIN FEED] opening chain connection #{new_idx + 1} "
+                  # f"(pool now {len(self._chain_pool)}/{MAX_CHAIN_POOL_SIZE})")
             return new_idx
         return None
 
@@ -821,7 +823,7 @@ class _DhanTickerManager:
 
         def _on_open(ws):
             entry["ws"] = ws
-            print(f"[DHAN CHAIN FEED #{idx + 1}] connected — resubscribing {entry['count']} chain tokens")
+            # print(f"[DHAN CHAIN FEED #{idx + 1}] connected — resubscribing {entry['count']} chain tokens")
             for exch, ids in entry["tokens_by_exchange"].items():
                 if ids:
                     self._send_chain_subscribe(ws, list(ids), exch)
@@ -836,7 +838,7 @@ class _DhanTickerManager:
             logger.warning("[DHAN CHAIN FEED #%d] ws error: %s", idx + 1, error)
 
         def _on_close(ws, close_status_code, close_msg):
-            print(f"[DHAN CHAIN FEED #{idx + 1}] closed status={close_status_code} msg={close_msg}")
+            # print(f"[DHAN CHAIN FEED #{idx + 1}] closed status={close_status_code} msg={close_msg}")
             entry["ws"] = None
 
         def _on_ping(ws, message):
@@ -867,11 +869,11 @@ class _DhanTickerManager:
             if self._chain_stopped:
                 break
             entry["ws"] = None
-            print(f"[DHAN CHAIN FEED #{idx + 1}] disconnected — reconnecting in {retry_delay}s...")
+            # print(f"[DHAN CHAIN FEED #{idx + 1}] disconnected — reconnecting in {retry_delay}s...")
             time.sleep(retry_delay)
             retry_delay = min(retry_delay * 2, 60)
 
-        print(f"[DHAN CHAIN FEED #{idx + 1}] loop exited")
+        # print(f"[DHAN CHAIN FEED #{idx + 1}] loop exited")
 
     def _handle_chain_binary(self, data: bytes) -> None:
         """
@@ -1015,19 +1017,19 @@ class _DhanTickerManager:
                 ],
             })
             ws.send(spot_msg)
-            print(f"[DHAN TICKER] subscribed {len(spot_ids)} spot+vix indices from DB")
+            # print(f"[DHAN TICKER] subscribed {len(spot_ids)} spot+vix indices from DB")
 
             if nse_option_ids:
                 self._send_subscribe(nse_option_ids, "NSE_FNO")
-                print(f"[DHAN TICKER] subscribed {len(nse_option_ids)} NSE_FNO option tokens")
+                # print(f"[DHAN TICKER] subscribed {len(nse_option_ids)} NSE_FNO option tokens")
             if bse_option_ids:
                 self._send_subscribe(bse_option_ids, "BSE_FNO")
-                print(f"[DHAN TICKER] subscribed {len(bse_option_ids)} BSE_FNO option tokens (SENSEX/BANKEX)")
+                # print(f"[DHAN TICKER] subscribed {len(bse_option_ids)} BSE_FNO option tokens (SENSEX/BANKEX)")
 
         def _on_open(ws):
             self._ws    = ws
             self.status = "running"
-            print(f"[DHAN TICKER] connected user_id={user_id}")
+            # print(f"[DHAN TICKER] connected user_id={user_id}")
             _subscribe_all(ws)
 
             # Replay every dynamically subscribed token (option legs, stock
@@ -1041,8 +1043,8 @@ class _DhanTickerManager:
                     by_exchange.setdefault(exch, []).append(sid)
                 for exch, ids in by_exchange.items():
                     self._send_subscribe(ids, exch)
-                print(f"[DHAN TICKER] resubscribed {len(self._dynamic_subscriptions)} "
-                      f"dynamic tokens after reconnect")
+                # print(f"[DHAN TICKER] resubscribed {len(self._dynamic_subscriptions)} "
+                      # f"dynamic tokens after reconnect")
             try:
                 from features.live_event import sync_live_open_position_subscriptions
                 from features.fast_forward_event import sync_fast_forward_open_position_subscriptions
@@ -1060,7 +1062,7 @@ class _DhanTickerManager:
             elif isinstance(message, str):
                 try:
                     data = json.loads(message)
-                    print(f"[DHAN TICKER] text msg: {data}")
+                    # print(f"[DHAN TICKER] text msg: {data}")
                 except Exception:
                     pass
 
@@ -1069,7 +1071,7 @@ class _DhanTickerManager:
             logger.error("[DHAN TICKER] ws error: %s", error)
 
         def _on_close(ws, close_status_code, close_msg):
-            print(f"[DHAN TICKER] closed status={close_status_code} msg={close_msg}")
+            # print(f"[DHAN TICKER] closed status={close_status_code} msg={close_msg}")
             if not self._stopped:
                 self.status = "reconnecting"
 
@@ -1103,13 +1105,13 @@ class _DhanTickerManager:
             if self._stopped:
                 break
 
-            print(f"[DHAN TICKER] disconnected — reconnecting in {retry_delay}s...")
+            # print(f"[DHAN TICKER] disconnected — reconnecting in {retry_delay}s...")
             self.status = "reconnecting"
             time.sleep(retry_delay)
             retry_delay = min(retry_delay * 2, 60)   # exponential backoff, max 60s
 
         self.status = "stopped"
-        print("[DHAN TICKER] loop exited")
+        # print("[DHAN TICKER] loop exited")
 
     def _handle_binary(self, data: bytes) -> None:
         """
@@ -1139,6 +1141,14 @@ class _DhanTickerManager:
         # REST-cached value.
         changed_bid: dict[str, float] = {}
         changed_ask: dict[str, float] = {}
+        # Quantity alongside price — bid_val/ask_val alone tell a central-tick client
+        # (no direct WS of its own) what price is available, but not how much size is
+        # behind it, which _walk_depth_for_qty (live_order_manager.py) needs to know
+        # whether that price actually covers an order's full quantity. Without this,
+        # any consumer of the price-only relay has to treat every fast-path quote as
+        # "unknown coverage" (see dhan_broker.py's DhanAdapter.quote()).
+        changed_bid_qty: dict[str, int] = {}
+        changed_ask_qty: dict[str, int] = {}
 
         _fno_count_in_msg = 0
         _idx_count_in_msg = 0
@@ -1164,7 +1174,7 @@ class _DhanTickerManager:
             offset += pkt_size
 
             if feed_code == RESP_DISCONNECT:
-                print("[DHAN TICKER] feed disconnect packet received")
+                # print("[DHAN TICKER] feed disconnect packet received")
                 continue
 
             # ── OI Data Packet (Code 5) — sent by Dhan alongside subscriptions ──
@@ -1268,10 +1278,12 @@ class _DhanTickerManager:
                             self.bid_map[sid_str] = bid_val
                             self.bid_qty_map[sid_str] = _bid_qty
                             changed_bid[sid_str] = bid_val
+                            changed_bid_qty[sid_str] = _bid_qty
                         if ask_val > 0:
                             self.ask_map[sid_str] = ask_val
                             self.ask_qty_map[sid_str] = _ask_qty
                             changed_ask[sid_str] = ask_val
+                            changed_ask_qty[sid_str] = _ask_qty
                     except Exception:
                         pass
 
@@ -1321,6 +1333,8 @@ class _DhanTickerManager:
                 "changed_oi_map":  {sid: self.oi_map[sid] for sid in changed if sid in self.oi_map},
                 "changed_bid_map": changed_bid,
                 "changed_ask_map": changed_ask,
+                "changed_bid_qty_map": changed_bid_qty,
+                "changed_ask_qty_map": changed_ask_qty,
                 "tick_count":      self.tick_count,
                 "status":          self.status,
             }

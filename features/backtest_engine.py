@@ -87,6 +87,21 @@ STRIKE_STEPS = {
     "SENSEX":     100,
 }
 
+# Crypto (Delta Exchange) underlyings: trade 24/7 (no weekend/holiday concept)
+# and have an uneven strike ladder (gaps alternate e.g. 200/400), unlike the
+# fixed step grid above — see _get_trading_days's is_247 param and
+# _pick_strike's snap-to-listed-strike branch.
+CRYPTO_UNDERLYINGS = {"BTC", "ETH"}
+# Frontend Ticker value -> data-store `symbol=` folder name (shared/parquet_data
+# compacted/optimized stores use the bare coin symbol, not the pair name).
+# "DELTA_BTCUSD"/"DELTA_ETHUSD" are aliases: imported .algtst files (e.g. from
+# the Algo Test desktop app) carry the Delta-prefixed Ticker name instead of
+# the admin UI's own "BTCUSD"/"ETHUSD", so both spellings must resolve here.
+CRYPTO_TICKER_MAP = {
+    "BTCUSD": "BTC", "ETHUSD": "ETH",
+    "DELTA_BTCUSD": "BTC", "DELTA_ETHUSD": "ETH",
+}
+
 # Execution mode:
 # True  -> use calculated trigger/target/cost price (limit-like behavior)
 # False -> use the matching candle close price (market-like behavior)
@@ -231,12 +246,14 @@ def _add_one_minute(time_str: str) -> str:
     return f"{h:02d}:{m:02d}"
 
 
-def _get_trading_days(start: str, end: str, holidays: set) -> list:
+def _get_trading_days(start: str, end: str, holidays: set, is_247: bool = False) -> list:
+    """is_247=True (crypto underlyings) includes every calendar day — no
+    weekend/holiday concept, unlike NSE's Mon-Fri + holiday-list default."""
     days   = []
     cur    = datetime.strptime(start, "%Y-%m-%d").date()
     end_dt = datetime.strptime(end,   "%Y-%m-%d").date()
     while cur <= end_dt:
-        if cur.weekday() < 5 and cur.strftime("%Y-%m-%d") not in holidays:
+        if is_247 or (cur.weekday() < 5 and cur.strftime("%Y-%m-%d") not in holidays):
             days.append(cur.strftime("%Y-%m-%d"))
         cur += timedelta(days=1)
     return days
@@ -505,8 +522,22 @@ def _calc_pnl(position, entry, exit_, lots, lot_size):
     return round(diff * lots * lot_size, 2)
 
 
+def _snap_to_listed_strike(idx, day, time_str, expiry, otype, strike: Optional[int]) -> Optional[int]:
+    """Snap a grid-computed strike to the nearest strike actually present in
+    the chain. No-op if `strike` is already listed (the common case for NSE's
+    evenly-spaced grids) — needed for crypto underlyings whose strike gaps
+    aren't uniform (e.g. alternating 200/400), where round(spot/step)*step
+    can land on a strike that was never listed, silently dropping the leg."""
+    if strike is None:
+        return None
+    strikes = idx.get_strikes(day, time_str, expiry, otype)
+    if strikes.size == 0:
+        return strike
+    return int(strikes[np.argmin(np.abs(strikes - strike))])
+
+
 def _pick_strike(idx, day, time_str, expiry, otype, spot,
-                 entry_type, strike_param, step) -> Optional[int]:
+                 entry_type, strike_param, step, snap_to_listed: bool = False) -> Optional[int]:
     """
     Unified strike picker — works for both entry types.
     EntryByStrikeType   : ATM/OTM/ITM offset from spot
@@ -514,44 +545,56 @@ def _pick_strike(idx, day, time_str, expiry, otype, spot,
     EntryByPremiumRange : use the mid-point of the premium band
     EntryByDelta        : find strike closest to target absolute delta
     EntryByDeltaRange   : find strike closest to mid-point of delta range
+
+    snap_to_listed=True (crypto underlyings) snaps any grid-computed result
+    to the nearest strike actually present in the chain — see
+    _snap_to_listed_strike. Premium/delta-based results are already picked
+    from idx.get_strikes() so snapping them is a no-op.
     """
     if entry_type == "EntryType.EntryByPremium":
         target = float(strike_param)
-        return _resolve_strike_by_premium(idx, day, time_str, expiry, otype, target)
+        result = _resolve_strike_by_premium(idx, day, time_str, expiry, otype, target)
 
-    if entry_type == "EntryType.EntryByPremiumRange" and isinstance(strike_param, dict):
+    elif entry_type == "EntryType.EntryByPremiumRange" and isinstance(strike_param, dict):
         lower = float(strike_param.get("LowerRange", 0) or 0)
         upper = float(strike_param.get("UpperRange", lower) or lower)
         target = (lower + upper) / 2
-        return _resolve_strike_by_premium(idx, day, time_str, expiry, otype, target)
+        result = _resolve_strike_by_premium(idx, day, time_str, expiry, otype, target)
 
-    if entry_type == "EntryType.EntryByDelta":
+    elif entry_type == "EntryType.EntryByDelta":
         target = abs(float(strike_param))
         result = _resolve_strike_by_delta(idx, day, time_str, expiry, otype, target)
-        return result if result is not None else _resolve_strike(spot, "StrikeType.ATM", otype, step)
+        if result is None:
+            result = _resolve_strike(spot, "StrikeType.ATM", otype, step)
 
-    if entry_type == "EntryType.EntryByDeltaRange" and isinstance(strike_param, dict):
+    elif entry_type == "EntryType.EntryByDeltaRange" and isinstance(strike_param, dict):
         lower = abs(float(strike_param.get("LowerRange", 0) or 0))
         upper = abs(float(strike_param.get("UpperRange", lower) or lower))
         target = (lower + upper) / 2
         result = _resolve_strike_by_delta(idx, day, time_str, expiry, otype, target)
-        return result if result is not None else _resolve_strike(spot, "StrikeType.ATM", otype, step)
+        if result is None:
+            result = _resolve_strike(spot, "StrikeType.ATM", otype, step)
 
-    if entry_type == "EntryType.EntryByAtmMultiplier":
+    elif entry_type == "EntryType.EntryByAtmMultiplier":
         try:
             scaled_spot = float(spot) * float(strike_param)
-            return _find_atm(scaled_spot, step)
+            result = _find_atm(scaled_spot, step)
         except Exception:
-            return _resolve_strike(spot, "StrikeType.ATM", otype, step)
+            result = _resolve_strike(spot, "StrikeType.ATM", otype, step)
 
-    if entry_type in ("EntryType.EntryByStraddlePrice", "EntryType.EntryByPremiumCloseToStraddle") and isinstance(strike_param, dict):
+    elif entry_type in ("EntryType.EntryByStraddlePrice", "EntryType.EntryByPremiumCloseToStraddle") and isinstance(strike_param, dict):
         strike_kind = strike_param.get("StrikeKind", "StrikeType.ATM")
-        return _resolve_strike(spot, strike_kind, otype, step)
+        result = _resolve_strike(spot, strike_kind, otype, step)
 
-    if isinstance(strike_param, str):
-        return _resolve_strike(spot, strike_param, otype, step)
+    elif isinstance(strike_param, str):
+        result = _resolve_strike(spot, strike_param, otype, step)
 
-    return _resolve_strike(spot, "StrikeType.ATM", otype, step)
+    else:
+        result = _resolve_strike(spot, "StrikeType.ATM", otype, step)
+
+    if snap_to_listed:
+        result = _snap_to_listed_strike(idx, day, time_str, expiry, otype, result)
+    return result
 
 
 def _flip_position(position: str) -> str:
@@ -677,6 +720,7 @@ def _process_leg(idx, day, entry_time, exit_time,
                  reentry_sl_type: str, reentry_tp_type: str,
                  lots: int, lot_size: int,
                  entry_type: str, strike_param: str, step: int,
+                 snap_to_listed: bool = False,
                  momentum_type: str = "None", momentum_val: float = 0,
                  override_entry_px: float = None,
                  override_base_px: float = None,
@@ -972,7 +1016,7 @@ def _process_leg(idx, day, entry_time, exit_time,
                     break
                 new_strike = _pick_strike(
                     cur_idx, cur_day, exit_at, expiry, otype, new_spot,
-                    entry_type, strike_param, step,
+                    entry_type, strike_param, step, snap_to_listed,
                 )
                 if new_strike is None:
                     break
@@ -992,7 +1036,7 @@ def _process_leg(idx, day, entry_time, exit_time,
                     break
                 new_strike = _pick_strike(
                     cur_idx, cur_day, exit_at, expiry, otype, new_spot,
-                    entry_type, strike_param, step,
+                    entry_type, strike_param, step, snap_to_listed,
                 )
                 if new_strike is None:
                     break
@@ -2467,8 +2511,28 @@ def _prewarm_parquet_cache(underlying: str, trading_days: list) -> None:
     if len(missing) < 8:
         return
 
-    workers = min(os.cpu_count() or 4, 8, len(missing))
-    chunks = [missing[i::workers] for i in range(workers)]
+    # Group by calendar month, not round-robin by day index: each worker
+    # decompresses the WHOLE month containing any day it's assigned
+    # (_load_compacted_month_df, cached only within that one subprocess), so
+    # splitting one month's missing days across multiple workers makes each
+    # of them redundantly redo that same decompression. For NIFTY's ~95MB/
+    # month compacted file that redundancy was cheap enough not to notice;
+    # for crypto's much denser file (measured ~988MB/21M rows for one BTC
+    # month, vs NIFTY's ~95MB/2.8M — 24/7 coverage + near-daily Delta
+    # Exchange expiries) redoing that decompression across up to 8 parallel
+    # workers meant ~8GB of simultaneous duplicate work — the actual cause
+    # of the CPU/memory blowup. Grouping by month means each month is
+    # decompressed exactly once, with parallelism spread ACROSS distinct
+    # months instead of wasted on redundant copies of the same one.
+    months: "OrderedDict[str, list]" = OrderedDict()
+    for d in missing:
+        months.setdefault(d[:7], []).append(d)
+    month_groups = list(months.values())
+
+    workers = min(os.cpu_count() or 4, 8, len(month_groups))
+    chunks = [[] for _ in range(workers)]
+    for i, grp in enumerate(month_groups):
+        chunks[i % workers].extend(grp)
 
     import subprocess
     # Each worker process would otherwise spin up its own internal polars
@@ -2640,7 +2704,8 @@ def run_backtest(request: dict, on_progress=None) -> dict:
     start_date = request["start_date"]
     end_date   = request["end_date"]
     strategy   = request["strategy"]
-    underlying = strategy["Ticker"]
+    underlying = CRYPTO_TICKER_MAP.get(strategy["Ticker"], strategy["Ticker"])
+    is_crypto  = underlying in CRYPTO_UNDERLYINGS
     step       = STRIKE_STEPS.get(underlying, 50)
     legs       = strategy["ListOfLegConfigs"]
 
@@ -2689,7 +2754,7 @@ def run_backtest(request: dict, on_progress=None) -> dict:
     # ── 1. Load metadata (holidays, lot size) — no candle data yet ───────────
     holidays      = db.get_holidays()
     lot_size      = db.get_lot_size(start_date, underlying)
-    trading_days  = _get_trading_days(start_date, end_date, holidays)
+    trading_days  = _get_trading_days(start_date, end_date, holidays, is_247=is_crypto)
     _t_metadata = time.perf_counter()
 
     # Parallel-prewarm the pkl5 cache for every day in range before the sequential
@@ -2985,7 +3050,7 @@ def run_backtest(request: dict, on_progress=None) -> dict:
                         rb_spot = start_day_idx.get_spot(positional_start_day, leg_rb_start) or spot
                         strike  = _pick_strike(start_day_idx, positional_start_day, leg_rb_start,
                                                expiry, otype, rb_spot,
-                                               entry_type, strike_param, step)
+                                               entry_type, strike_param, step, is_crypto)
                         if strike is None:
                             debug_print(f"{tag} SKIP: strike not resolved at {leg_rb_start} on {positional_start_day}")
                             valid = False; break
@@ -3004,7 +3069,7 @@ def run_backtest(request: dict, on_progress=None) -> dict:
                         rb_spot = prev_idx.get_spot(prev_trading_day, leg_rb_start) or spot
                         strike  = _pick_strike(prev_idx, prev_trading_day, leg_rb_start,
                                                expiry, otype, rb_spot,
-                                               entry_type, strike_param, step)
+                                               entry_type, strike_param, step, is_crypto)
                         if strike is None:
                             debug_print(f"{tag} SKIP: strike not resolved at {leg_rb_start} on {prev_trading_day}")
                             valid = False; break
@@ -3018,7 +3083,7 @@ def run_backtest(request: dict, on_progress=None) -> dict:
                         # ── Same-day ORB: strike at range_start on today ──────────
                         rb_spot = idx.get_spot(day, leg_rb_start) or spot
                         strike  = _pick_strike(idx, day, leg_rb_start, expiry, otype, rb_spot,
-                                               entry_type, strike_param, step)
+                                               entry_type, strike_param, step, is_crypto)
                         if strike is None:
                             debug_print(f"{tag} SKIP: strike not resolved at {leg_rb_start}")
                             valid = False; break
@@ -3053,7 +3118,7 @@ def run_backtest(request: dict, on_progress=None) -> dict:
                 else:
                     # ── Normal flow: strike at entry_time + optional momentum ─────
                     strike = _pick_strike(idx, day, entry_time, expiry, otype, spot,
-                                          entry_type, strike_param, step)
+                                          entry_type, strike_param, step, is_crypto)
                     if strike is None:
                         valid = False; break
 
@@ -3096,6 +3161,7 @@ def run_backtest(request: dict, on_progress=None) -> dict:
                     reentry_sl_type, reentry_tp_type,
                     lots, lot_size,
                     entry_type, strike_param, step,
+                    is_crypto,
                     momentum_type, momentum_val,
                     override_entry_px=override_entry_px,
                     override_base_px=override_base_px,
@@ -3308,18 +3374,18 @@ def run_backtest(request: dict, on_progress=None) -> dict:
     _loop_elapsed     = _t_end - _t_prewarm
     _data_load_total  = (_TIMING_STATS["redis_time"] + _TIMING_STATS["pkl5_time"]
                           + _TIMING_STATS["parquet_cold_time"] + _TIMING_STATS["mongo_cold_time"])
-    print(
-        f"[BACKTEST TIMING] total={_t_end - _t_start:.2f}s "
-        f"metadata={_t_metadata - _t_start:.2f}s "
-        f"prewarm={_t_prewarm - _t_metadata:.2f}s "
-        f"main_loop={_loop_elapsed:.2f}s "
-        f"(data_load={_data_load_total:.2f}s strategy_sim={_loop_elapsed - _data_load_total:.2f}s) | "
-        f"redis: {_TIMING_STATS['redis_hits']} hits / {_TIMING_STATS['redis_time']:.2f}s | "
-        f"pkl5: {_TIMING_STATS['pkl5_hits']} hits / {_TIMING_STATS['pkl5_time']:.2f}s | "
-        f"parquet_cold: {_TIMING_STATS['parquet_cold_hits']} hits / {_TIMING_STATS['parquet_cold_time']:.2f}s | "
-        f"mongo_cold: {_TIMING_STATS['mongo_cold_hits']} hits / {_TIMING_STATS['mongo_cold_time']:.2f}s | "
-        f"days={len(trading_days)} trades={len(trades)}"
-    )
+    # print(
+        # f"[BACKTEST TIMING] total={_t_end - _t_start:.2f}s "
+        # f"metadata={_t_metadata - _t_start:.2f}s "
+        # f"prewarm={_t_prewarm - _t_metadata:.2f}s "
+        # f"main_loop={_loop_elapsed:.2f}s "
+        # f"(data_load={_data_load_total:.2f}s strategy_sim={_loop_elapsed - _data_load_total:.2f}s) | "
+        # f"redis: {_TIMING_STATS['redis_hits']} hits / {_TIMING_STATS['redis_time']:.2f}s | "
+        # f"pkl5: {_TIMING_STATS['pkl5_hits']} hits / {_TIMING_STATS['pkl5_time']:.2f}s | "
+        # f"parquet_cold: {_TIMING_STATS['parquet_cold_hits']} hits / {_TIMING_STATS['parquet_cold_time']:.2f}s | "
+        # f"mongo_cold: {_TIMING_STATS['mongo_cold_hits']} hits / {_TIMING_STATS['mongo_cold_time']:.2f}s | "
+        # f"days={len(trading_days)} trades={len(trades)}"
+    # )
 
     return {
         "trades":  trades,

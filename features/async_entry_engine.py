@@ -208,7 +208,7 @@ async def _async_process_one_trade_ff(
         if entered_ids:
             trade = await adb['algo_trades'].find_one({'_id': trade_id}) or trade
             mark_execute_order_dirty_from_trade(trade)
-            print(f'[ASYNC MOMENTUM ENTERED] trade_id={trade_id} mode=fast-forward legs={entered_ids}')
+            # print(f'[ASYNC MOMENTUM ENTERED] trade_id={trade_id} mode=fast-forward legs={entered_ids}')
     except Exception as exc:
         log.error('async momentum batch error trade=%s mode=fast-forward: %s', trade_id, exc)
 
@@ -462,7 +462,8 @@ async def _async_store_position_history(adb, trade: dict, leg: dict, override_le
                         from features.dhan_ticker import dhan_ticker_manager as _dtm
                         await asyncio.to_thread(_dtm.subscribe_tokens, [dhan_tok], exchange=dhan_seg)
                     except Exception as sub_e:
-                        print(f'[ASYNC STORE_HIST_TOKEN] subscribe error: {sub_e}')
+                        # print(f'[ASYNC STORE_HIST_TOKEN] subscribe error: {sub_e}')
+                        pass
                     try:
                         from features.live_option_chain import _bs
                         from features.broker_gateway import broker_ticker_manager as _btm
@@ -482,7 +483,8 @@ async def _async_store_position_history(adb, trade: dict, leg: dict, override_le
                             if entry_iv_val > 0:
                                 leg['entry_iv'] = entry_iv_val
                     except Exception as iv_e:
-                        print(f'[ASYNC ENTRY_IV_DEBUG] error: {iv_e}')
+                        # print(f'[ASYNC ENTRY_IV_DEBUG] error: {iv_e}')
+                        pass
     except Exception:
         pass
 
@@ -627,8 +629,9 @@ async def _async_process_momentum_pending_feature_legs_ff(
             {'$set': {'status': 'active', 'processing_started_at': None}},
         )
     except Exception as exc:
-        print(f'[ASYNC PENDING FEATURE FLOW] trade_id={trade_id} state=processing_rows_reactivate_error error={exc}')
+        # print(f'[ASYNC PENDING FEATURE FLOW] trade_id={trade_id} state=processing_rows_reactivate_error error={exc}')
 
+        pass
     try:
         active_docs = await feature_col.find({
             'trade_id': trade_id, 'feature': {'$in': ['momentum_pending', 'pending_entry']}, 'status': 'active',
@@ -850,7 +853,7 @@ async def _async_process_momentum_pending_feature_legs_ff(
         elif chain_ltp > 0:
             current_price = chain_ltp
         else:
-            print(f'[ASYNC LIVE PRICE MISSING] leg={leg_id} token={token} underlying={underlying} strike={strike} option={option_type} — no live LTP, retry next tick')
+            # print(f'[ASYNC LIVE PRICE MISSING] leg={leg_id} token={token} underlying={underlying} strike={strike} option={option_type} — no live LTP, retry next tick')
             await feature_col.update_one({'_id': feat_doc['_id'], 'status': 'processing'}, {'$set': {'status': 'active', 'processing_started_at': None}})
             continue
 
@@ -879,14 +882,14 @@ async def _async_process_momentum_pending_feature_legs_ff(
                         'symbol': symbol, 'status': 'active', 'processing_started_at': None,
                     }},
                 )
-                print(f'[ASYNC MOMENTUM ARMED] leg={leg_id} type={momentum_type} value={momentum_value} base={base_price} target={target_price} strike={strike} option={option_type}')
+                # print(f'[ASYNC MOMENTUM ARMED] leg={leg_id} type={momentum_type} value={momentum_value} base={base_price} target={target_price} strike={strike} option={option_type}')
                 continue  # fast-forward never takes the activation_mode=='live' arm-time broker-queue branch
 
             if not _is_simple_momentum_triggered(mom_check_price, target_price, momentum_type):
                 runtime_print(f'[ASYNC MOMENTUM WAIT] leg={leg_id} type={momentum_type} value={momentum_value} base={base_price} target={target_price} current={mom_check_price} strike={strike}')
                 await feature_col.update_one({'_id': feat_doc['_id'], 'status': 'processing'}, {'$set': {'status': 'active', 'processing_started_at': None}})
                 continue
-            print(f'[ASYNC MOMENTUM OK] leg={leg_id} type={momentum_type} value={momentum_value} base={base_price} target={target_price} current={mom_check_price} — entering')
+            # print(f'[ASYNC MOMENTUM OK] leg={leg_id} type={momentum_type} value={momentum_value} base={base_price} target={target_price} current={mom_check_price} — entering')
 
         is_sell_pos = _is_sell(position_str)
         all_leg_configs = _resolve_trade_leg_configs(trade)
@@ -950,7 +953,7 @@ async def _async_process_momentum_pending_feature_legs_ff(
         try:
             await feature_col.update_one({'_id': feat_doc['_id']}, {'$set': {'status': 'triggered', 'triggered_at': now_ts}})
             entry_label = 'ASYNC PENDING ENTRY' if is_instant_entry else 'ASYNC MOMENTUM ENTRY'
-            print(f'[{entry_label}] trade={trade_id} leg={leg_id} entry_price={entry_price} sl={sl_price} strike={strike} option={option_type}')
+            # print(f'[{entry_label}] trade={trade_id} leg={leg_id} entry_price={entry_price} sl={sl_price} strike={strike} option={option_type}')
             await _async_store_position_history(adb, trade, new_leg, override_leg_cfg=leg_cfg)
             entered_ids.append(leg_id)
             cur_err_doc = await adb['algo_trades'].find_one({'_id': trade_id}, {'entry_error': 1}) or {}

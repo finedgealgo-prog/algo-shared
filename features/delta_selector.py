@@ -72,12 +72,12 @@ def print_delta_chain_table(
     has_oi    = any(r.get('oi')     is not None for r in rows_sorted)
     has_theta = any(r.get('theta')  is not None for r in rows_sorted)
 
-    print(
-        f'\n[DELTA CHAIN] leg={leg_id} entry_kind={entry_kind} '
-        f'underlying={underlying} expiry={expiry} type={option_type} '
-        f'spot={spot_price} total_strikes={len(rows_sorted)}'
-    )
-    print(sep)
+    # print(
+        # f'\n[DELTA CHAIN] leg={leg_id} entry_kind={entry_kind} '
+        # f'underlying={underlying} expiry={expiry} type={option_type} '
+        # f'spot={spot_price} total_strikes={len(rows_sorted)}'
+    # )
+    # print(sep)
 
     header = f'[DELTA CHAIN] {"Strike":>8}  {"LTP/Close":>10}  {"Delta":>8}'
     if has_iv:
@@ -86,8 +86,8 @@ def print_delta_chain_table(
         header += f'  {"Theta":>8}'
     if has_oi:
         header += f'  {"OI":>12}'
-    print(header)
-    print(sep)
+    # print(header)
+    # print(sep)
 
     for r in rows_sorted:
         price = _safe_float(r.get('ltp') or r.get('close'))
@@ -102,9 +102,9 @@ def print_delta_chain_table(
         if has_oi:
             oi = int(r.get('oi') or 0)
             line += f'  {oi:>12}'
-        print(line)
+        # print(line)
 
-    print(sep + '\n')
+    # print(sep + '\n')
 
 
 # ── EntryByDelta ──────────────────────────────────────────────────────────────
@@ -133,11 +133,11 @@ def select_closest_delta(
 
     chosen = min(valid, key=lambda r: abs(_safe_float(r.get('delta')) - target))
     chosen_delta = _safe_float(chosen.get('delta'))
-    print(
-        f'[DELTA SELECT] leg={leg_id} method=ClosestDelta opt={option_type.upper()} '
-        f'target={target:.4f} selected_strike={chosen.get("strike")} '
-        f'delta={chosen_delta:.4f}'
-    )
+    # print(
+        # f'[DELTA SELECT] leg={leg_id} method=ClosestDelta opt={option_type.upper()} '
+        # f'target={target:.4f} selected_strike={chosen.get("strike")} '
+        # f'delta={chosen_delta:.4f}'
+    # )
     return chosen
 
 
@@ -176,11 +176,11 @@ def select_delta_range(
         # Sell → nearest to +upper (0.70); Buy → nearest to +lower (0.40)
         target_delta = upper if sell_pos else lower
 
-    print(
-        f'[DELTA SELECT] leg={leg_id} method=DeltaRange opt={option_type.upper()} '
-        f'range={lower_pct}%–{upper_pct}% pos={"Sell" if sell_pos else "Buy"} '
-        f'target_delta={target_delta:.4f} valid={len(valid)} candidates={len(candidates)}'
-    )
+    # print(
+        # f'[DELTA SELECT] leg={leg_id} method=DeltaRange opt={option_type.upper()} '
+        # f'range={lower_pct}%–{upper_pct}% pos={"Sell" if sell_pos else "Buy"} '
+        # f'target_delta={target_delta:.4f} valid={len(valid)} candidates={len(candidates)}'
+    # )
 
     if not candidates:
         log.warning(
@@ -205,9 +205,9 @@ def select_delta_range(
     ))
 
     chosen = candidates[0]
-    print(
-        f'[DELTA SELECT] leg={leg_id} selected strike={chosen.get("strike")} '
-        f'delta={_safe_float(chosen.get("delta")):.4f} '
-        f'price={_safe_float(chosen.get("ltp") or chosen.get("close"))}'
-    )
+    # print(
+        # f'[DELTA SELECT] leg={leg_id} selected strike={chosen.get("strike")} '
+        # f'delta={_safe_float(chosen.get("delta")):.4f} '
+        # f'price={_safe_float(chosen.get("ltp") or chosen.get("close"))}'
+    # )
     return chosen

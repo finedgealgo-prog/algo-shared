@@ -143,15 +143,15 @@ def _chain_at_time(
 ) -> dict:
     cached = get_cached_chain_doc(market_cache, underlying, expiry, strike, option_type, snapshot_ts)
     if cached:
-        print(
-            f'[CHAIN SOURCE] underlying={underlying} expiry={expiry} type={option_type} '
-            f'strike={strike} source=market_cache snapshot={snapshot_ts}'
-        )
+        # print(
+            # f'[CHAIN SOURCE] underlying={underlying} expiry={expiry} type={option_type} '
+            # f'strike={strike} source=market_cache snapshot={snapshot_ts}'
+        # )
         return cached
-    print(
-        f'[CHAIN SOURCE] underlying={underlying} expiry={expiry} type={option_type} '
-        f'strike={strike} source=mongodb_query snapshot={snapshot_ts}'
-    )
+    # print(
+        # f'[CHAIN SOURCE] underlying={underlying} expiry={expiry} type={option_type} '
+        # f'strike={strike} source=mongodb_query snapshot={snapshot_ts}'
+    # )
     base = {'underlying': underlying, 'expiry': expiry,
             'strike': float(strike), 'type': option_type}
     doc = chain_col.find_one({**base, 'timestamp': snapshot_ts})
@@ -174,15 +174,15 @@ def _chain_latest(
 ) -> dict:
     cached = get_cached_chain_doc(market_cache, underlying, expiry, strike, option_type)
     if cached:
-        print(
-            f'[CHAIN SOURCE] underlying={underlying} expiry={expiry} type={option_type} '
-            f'strike={strike} source=market_cache snapshot={trade_date}'
-        )
+        # print(
+            # f'[CHAIN SOURCE] underlying={underlying} expiry={expiry} type={option_type} '
+            # f'strike={strike} source=market_cache snapshot={trade_date}'
+        # )
         return cached
-    print(
-        f'[CHAIN SOURCE] underlying={underlying} expiry={expiry} type={option_type} '
-        f'strike={strike} source=mongodb_query snapshot={trade_date}'
-    )
+    # print(
+        # f'[CHAIN SOURCE] underlying={underlying} expiry={expiry} type={option_type} '
+        # f'strike={strike} source=mongodb_query snapshot={trade_date}'
+    # )
     doc = chain_col.find_one(
         {'underlying': underlying, 'expiry': expiry,
          'strike': float(strike), 'type': option_type,
@@ -235,14 +235,14 @@ def _select_premium_close_to_straddle(
     straddle = ce_price + pe_price
     target = straddle * multiplier
 
-    print(
-        f'[STRIKE CALC] leg={leg_id} type={option_type} method=PremiumCloseToStraddle '
-        f'atm={atm_strike} ce={ce_price} pe={pe_price} straddle={straddle} '
-        f'multiplier={multiplier} target={target}'
-    )
+    # print(
+        # f'[STRIKE CALC] leg={leg_id} type={option_type} method=PremiumCloseToStraddle '
+        # f'atm={atm_strike} ce={ce_price} pe={pe_price} straddle={straddle} '
+        # f'multiplier={multiplier} target={target}'
+    # )
 
     if target <= 0:
-        print(f'[STRIKE CALC FAILED] leg={leg_id} method=PremiumCloseToStraddle reason=straddle_or_multiplier_zero')
+        # print(f'[STRIKE CALC FAILED] leg={leg_id} method=PremiumCloseToStraddle reason=straddle_or_multiplier_zero')
         return StrikeResult(error='straddle_premium_zero')
 
     def _closest(ts_filter: dict) -> dict | None:
@@ -263,18 +263,18 @@ def _select_premium_close_to_straddle(
         doc = _closest({'timestamp': {'$regex': f'^{trade_date}'}})
 
     if not doc:
-        print(
-            f'[STRIKE CALC FAILED] leg={leg_id} type={option_type} method=PremiumCloseToStraddle '
-            f'target={target} expiry={expiry} reason=no_strike_found'
-        )
+        # print(
+            # f'[STRIKE CALC FAILED] leg={leg_id} type={option_type} method=PremiumCloseToStraddle '
+            # f'target={target} expiry={expiry} reason=no_strike_found'
+        # )
         return StrikeResult(error='no_strike_for_straddle_premium')
 
     strike = _safe_float(doc.get('strike'))
     entry_price = _safe_float(doc.get('close'))
-    print(
-        f'[STRIKE CALC] leg={leg_id} type={option_type} method=PremiumCloseToStraddle '
-        f'resolved_strike={strike} entry_price={entry_price} diff={round(abs(entry_price - target), 2)}'
-    )
+    # print(
+        # f'[STRIKE CALC] leg={leg_id} type={option_type} method=PremiumCloseToStraddle '
+        # f'resolved_strike={strike} entry_price={entry_price} diff={round(abs(entry_price - target), 2)}'
+    # )
     return StrikeResult(
         strike=strike, entry_price=entry_price, chain_doc=doc,
         meta={
@@ -332,14 +332,14 @@ def _select_straddle_price(
     pe_price = _safe_float((pe_doc or {}).get('close'))
     straddle = ce_price + pe_price
 
-    print(
-        f'[STRIKE CALC] leg={leg_id} type={option_type} method=StraddlePrice '
-        f'atm={atm_strike} ce={ce_price} pe={pe_price} straddle={straddle} '
-        f'multiplier={multiplier} adjustment={"+" if is_plus else "-"}'
-    )
+    # print(
+        # f'[STRIKE CALC] leg={leg_id} type={option_type} method=StraddlePrice '
+        # f'atm={atm_strike} ce={ce_price} pe={pe_price} straddle={straddle} '
+        # f'multiplier={multiplier} adjustment={"+" if is_plus else "-"}'
+    # )
 
     if straddle <= 0:
-        print(f'[STRIKE CALC FAILED] leg={leg_id} method=StraddlePrice reason=straddle_zero')
+        # print(f'[STRIKE CALC FAILED] leg={leg_id} method=StraddlePrice reason=straddle_zero')
         return StrikeResult(error='straddle_price_zero')
 
     offset     = multiplier * straddle
@@ -352,14 +352,14 @@ def _select_straddle_price(
         doc = _chain_latest(chain_col, underlying, expiry, final_str, option_type, trade_date, market_cache)
 
     if not doc:
-        print(f'[STRIKE CALC FAILED] leg={leg_id} method=StraddlePrice reason=no_chain_doc strike={final_str}')
+        # print(f'[STRIKE CALC FAILED] leg={leg_id} method=StraddlePrice reason=no_chain_doc strike={final_str}')
         return StrikeResult(error='no_strike_for_straddle_price')
 
     entry_price = _safe_float(doc.get('close'))
-    print(
-        f'[STRIKE CALC] leg={leg_id} type={option_type} method=StraddlePrice '
-        f'raw={raw_strike} resolved_strike={final_str} entry_price={entry_price}'
-    )
+    # print(
+        # f'[STRIKE CALC] leg={leg_id} type={option_type} method=StraddlePrice '
+        # f'raw={raw_strike} resolved_strike={final_str} entry_price={entry_price}'
+    # )
     return StrikeResult(
         strike=final_str, entry_price=entry_price, chain_doc=doc,
         meta={
@@ -412,15 +412,15 @@ def _fetch_chain_rows(
                     d['ltp'] = _safe_float(d.get('close'))
                 rows.append(d)
         if rows:
-            print(
-                f'[CHAIN SOURCE] underlying={und_norm} expiry={exp_norm} type={opt_norm} '
-                f'source=market_cache strikes={len(rows)} snapshot={snapshot_timestamp or trade_date}'
-            )
+            # print(
+                # f'[CHAIN SOURCE] underlying={und_norm} expiry={exp_norm} type={opt_norm} '
+                # f'source=market_cache strikes={len(rows)} snapshot={snapshot_timestamp or trade_date}'
+            # )
             return rows
-        print(
-            f'[CHAIN SOURCE] underlying={und_norm} expiry={exp_norm} type={opt_norm} '
-            f'source=market_cache_MISS → falling back to mongodb snapshot={snapshot_timestamp or trade_date}'
-        )
+        # print(
+            # f'[CHAIN SOURCE] underlying={und_norm} expiry={exp_norm} type={opt_norm} '
+            # f'source=market_cache_MISS → falling back to mongodb snapshot={snapshot_timestamp or trade_date}'
+        # )
 
     # Fall back to MongoDB query
     base_q = {'underlying': underlying, 'expiry': expiry, 'type': option_type}
@@ -439,10 +439,10 @@ def _fetch_chain_rows(
         docs = list(chain_col.find(
             {**base_q, 'timestamp': {'$regex': f'^{trade_date}'}},
         ))
-    print(
-        f'[CHAIN SOURCE] underlying={und_norm} expiry={exp_norm} type={opt_norm} '
-        f'source=mongodb_query strikes={len(docs)} snapshot={snapshot_timestamp or trade_date}'
-    )
+    # print(
+        # f'[CHAIN SOURCE] underlying={und_norm} expiry={exp_norm} type={opt_norm} '
+        # f'source=mongodb_query strikes={len(docs)} snapshot={snapshot_timestamp or trade_date}'
+    # )
     for d in docs:
         if 'ltp' not in d:
             d['ltp'] = _safe_float(d.get('close'))
@@ -468,14 +468,14 @@ def _select_closest_delta(
     from features.delta_selector import select_closest_delta
 
     target_pct = _safe_float(strike_param_raw)
-    print(
-        f'[STRIKE CALC] leg={leg_id} type={option_type} method=ClosestDelta '
-        f'target={target_pct} expiry={expiry}'
-    )
+    # print(
+        # f'[STRIKE CALC] leg={leg_id} type={option_type} method=ClosestDelta '
+        # f'target={target_pct} expiry={expiry}'
+    # )
 
     rows = _fetch_chain_rows(chain_col, underlying, option_type, expiry, trade_date, snapshot_timestamp, market_cache)
     if not rows:
-        print(f'[STRIKE CALC FAILED] leg={leg_id} method=ClosestDelta reason=no_chain_rows expiry={expiry}')
+        # print(f'[STRIKE CALC FAILED] leg={leg_id} method=ClosestDelta reason=no_chain_rows expiry={expiry}')
         return StrikeResult(error='no_chain_rows_for_delta')
 
     from features.delta_selector import print_delta_chain_table
@@ -483,16 +483,16 @@ def _select_closest_delta(
 
     chosen = select_closest_delta(rows, target_pct, option_type, leg_id)
     if not chosen:
-        print(f'[STRIKE CALC FAILED] leg={leg_id} method=ClosestDelta reason=no_valid_delta_row')
+        # print(f'[STRIKE CALC FAILED] leg={leg_id} method=ClosestDelta reason=no_valid_delta_row')
         return StrikeResult(error='no_strike_for_closest_delta')
 
     strike      = _safe_float(chosen.get('strike'))
     entry_price = _safe_float(chosen.get('close') or chosen.get('ltp'))
     sel_delta   = _safe_float(chosen.get('delta'))
-    print(
-        f'[STRIKE CALC] leg={leg_id} method=ClosestDelta '
-        f'resolved_strike={strike} delta={sel_delta} entry_price={entry_price}'
-    )
+    # print(
+        # f'[STRIKE CALC] leg={leg_id} method=ClosestDelta '
+        # f'resolved_strike={strike} delta={sel_delta} entry_price={entry_price}'
+    # )
     return StrikeResult(
         strike=strike, entry_price=entry_price, chain_doc=chosen,
         meta={'target_delta_pct': target_pct, 'selected_delta': round(sel_delta, 4)},
@@ -523,14 +523,14 @@ def _select_delta_range(
     lower_pct = _safe_float(sp.get('LowerRange') or 0)
     upper_pct = _safe_float(sp.get('UpperRange') or 0)
 
-    print(
-        f'[STRIKE CALC] leg={leg_id} type={option_type} method=DeltaRange '
-        f'range={lower_pct}%–{upper_pct}% position={position} expiry={expiry}'
-    )
+    # print(
+        # f'[STRIKE CALC] leg={leg_id} type={option_type} method=DeltaRange '
+        # f'range={lower_pct}%–{upper_pct}% position={position} expiry={expiry}'
+    # )
 
     rows = _fetch_chain_rows(chain_col, underlying, option_type, expiry, trade_date, snapshot_timestamp, market_cache)
     if not rows:
-        print(f'[STRIKE CALC FAILED] leg={leg_id} method=DeltaRange reason=no_chain_rows expiry={expiry}')
+        # print(f'[STRIKE CALC FAILED] leg={leg_id} method=DeltaRange reason=no_chain_rows expiry={expiry}')
         return StrikeResult(error='no_chain_rows_for_delta')
 
     from features.delta_selector import print_delta_chain_table
@@ -538,20 +538,20 @@ def _select_delta_range(
 
     chosen = select_delta_range(rows, lower_pct, upper_pct, option_type, position, leg_id, spot_price)
     if not chosen:
-        print(
-            f'[STRIKE CALC FAILED] leg={leg_id} method=DeltaRange '
-            f'range={lower_pct}%–{upper_pct}% expiry={expiry} reason=no_strike_in_delta_range — leg skipped'
-        )
+        # print(
+            # f'[STRIKE CALC FAILED] leg={leg_id} method=DeltaRange '
+            # f'range={lower_pct}%–{upper_pct}% expiry={expiry} reason=no_strike_in_delta_range — leg skipped'
+        # )
         return StrikeResult(error='no_strike_in_delta_range')
 
     strike      = _safe_float(chosen.get('strike'))
     entry_price = _safe_float(chosen.get('close') or chosen.get('ltp'))
     sel_delta   = _safe_float(chosen.get('delta'))
     is_sell_pos = _is_sell(position)
-    print(
-        f'[STRIKE CALC] leg={leg_id} method=DeltaRange '
-        f'resolved_strike={strike} delta={sel_delta} entry_price={entry_price}'
-    )
+    # print(
+        # f'[STRIKE CALC] leg={leg_id} method=DeltaRange '
+        # f'resolved_strike={strike} delta={sel_delta} entry_price={entry_price}'
+    # )
     return StrikeResult(
         strike=strike, entry_price=entry_price, chain_doc=chosen,
         meta={
@@ -584,13 +584,13 @@ def _select_premium_range(
     lower = _safe_float(sp.get('LowerRange') or sp.get('lower') or 0)
     upper = _safe_float(sp.get('UpperRange') or sp.get('upper') or 0)
 
-    print(
-        f'[STRIKE CALC] leg={leg_id} type={option_type} method=PremiumRange '
-        f'lower={lower} upper={upper} expiry={expiry}'
-    )
+    # print(
+        # f'[STRIKE CALC] leg={leg_id} type={option_type} method=PremiumRange '
+        # f'lower={lower} upper={upper} expiry={expiry}'
+    # )
 
     if lower <= 0 or upper <= 0 or lower >= upper:
-        print(f'[STRIKE CALC FAILED] leg={leg_id} method=PremiumRange reason=invalid_range lower={lower} upper={upper}')
+        # print(f'[STRIKE CALC FAILED] leg={leg_id} method=PremiumRange reason=invalid_range lower={lower} upper={upper}')
         return StrikeResult(error='premium_range_invalid')
 
     mid   = (lower + upper) / 2
@@ -622,18 +622,18 @@ def _select_premium_range(
         doc = _closest_to_mid({'timestamp': {'$regex': f'^{trade_date}'}})
 
     if not doc:
-        print(
-            f'[STRIKE CALC FAILED] leg={leg_id} type={option_type} method=PremiumRange '
-            f'lower={lower} upper={upper} expiry={expiry} reason=no_strike_in_range'
-        )
+        # print(
+            # f'[STRIKE CALC FAILED] leg={leg_id} type={option_type} method=PremiumRange '
+            # f'lower={lower} upper={upper} expiry={expiry} reason=no_strike_in_range'
+        # )
         return StrikeResult(error='no_strike_for_premium_range')
 
     strike      = _safe_float(doc.get('strike'))
     entry_price = _safe_float(doc.get('close'))
-    print(
-        f'[STRIKE CALC] leg={leg_id} type={option_type} method=PremiumRange '
-        f'resolved_strike={strike} entry_price={entry_price} range=[{lower},{upper}]'
-    )
+    # print(
+        # f'[STRIKE CALC] leg={leg_id} type={option_type} method=PremiumRange '
+        # f'resolved_strike={strike} entry_price={entry_price} range=[{lower},{upper}]'
+    # )
     return StrikeResult(
         strike=strike, entry_price=entry_price, chain_doc=doc,
         meta={'lower_range': lower, 'upper_range': upper, 'mid_target': round(mid, 2)},
@@ -665,10 +665,10 @@ def _select_premium(
     base_q = {'underlying': underlying, 'expiry': expiry, 'type': option_type}
 
     if is_closest:
-        print(
-            f'[STRIKE CALC] leg={leg_id} type={option_type} method=ClosestPremium '
-            f'target={strike_param} expiry={expiry}'
-        )
+        # print(
+            # f'[STRIKE CALC] leg={leg_id} type={option_type} method=ClosestPremium '
+            # f'target={strike_param} expiry={expiry}'
+        # )
 
         def _find_closest(ts_filter: dict) -> dict | None:
             below = chain_col.find_one(
@@ -698,28 +698,28 @@ def _select_premium(
             doc = _find_closest({'timestamp': {'$regex': f'^{trade_date}'}})
 
         if not doc:
-            print(
-                f'[STRIKE CALC FAILED] leg={leg_id} type={option_type} method=ClosestPremium '
-                f'target={strike_param} expiry={expiry} reason=no_strike_found'
-            )
+            # print(
+                # f'[STRIKE CALC FAILED] leg={leg_id} type={option_type} method=ClosestPremium '
+                # f'target={strike_param} expiry={expiry} reason=no_strike_found'
+            # )
             return StrikeResult(error='no_strike_for_premium')
 
         strike = _safe_float(doc.get('strike'))
         entry_price = _safe_float(doc.get('close'))
         diff = round(abs(entry_price - strike_param), 2)
-        print(
-            f'[STRIKE CALC] leg={leg_id} type={option_type} method=ClosestPremium '
-            f'resolved_strike={strike} entry_price={entry_price} diff={diff}'
-        )
+        # print(
+            # f'[STRIKE CALC] leg={leg_id} type={option_type} method=ClosestPremium '
+            # f'resolved_strike={strike} entry_price={entry_price} diff={diff}'
+        # )
         return StrikeResult(strike=strike, entry_price=entry_price, chain_doc=doc)
 
     # Geq / Lte mode
     op = '$gte' if is_geq else '$lte'
     close_sort = [('close', 1)] if is_geq else [('close', DESCENDING)]
-    print(
-        f'[STRIKE CALC] leg={leg_id} type={option_type} method=Premium '
-        f'op={op} target={strike_param} expiry={expiry}'
-    )
+    # print(
+        # f'[STRIKE CALC] leg={leg_id} type={option_type} method=Premium '
+        # f'op={op} target={strike_param} expiry={expiry}'
+    # )
     base_q_filtered = {**base_q, 'close': {op: strike_param}}
     if snapshot_timestamp:
         doc = chain_col.find_one({**base_q_filtered, 'timestamp': snapshot_timestamp}, sort=close_sort)
@@ -732,15 +732,15 @@ def _select_premium(
         doc = chain_col.find_one({**base_q_filtered, 'timestamp': {'$regex': f'^{trade_date}'}}, sort=close_sort)
 
     if not doc:
-        print(
-            f'[STRIKE CALC FAILED] leg={leg_id} type={option_type} method=Premium '
-            f'op={op} target={strike_param} expiry={expiry} reason=no_strike_found'
-        )
+        # print(
+            # f'[STRIKE CALC FAILED] leg={leg_id} type={option_type} method=Premium '
+            # f'op={op} target={strike_param} expiry={expiry} reason=no_strike_found'
+        # )
         return StrikeResult(error='no_strike_for_premium')
 
     strike = _safe_float(doc.get('strike'))
     entry_price = _safe_float(doc.get('close'))
-    print(f'[STRIKE CALC] leg={leg_id} type={option_type} method=Premium resolved_strike={strike} entry_price={entry_price}')
+    # print(f'[STRIKE CALC] leg={leg_id} type={option_type} method=Premium resolved_strike={strike} entry_price={entry_price}')
     return StrikeResult(strike=strike, entry_price=entry_price, chain_doc=doc)
 
 
@@ -772,10 +772,10 @@ def _select_atm_multiplier(
     raw_strike = atm_strike * multiplier
     final_str  = int(round(raw_strike / step) * step)
 
-    print(
-        f'[STRIKE CALC] leg={leg_id} type={option_type} method=AtmMultiplier '
-        f'atm={atm_strike} multiplier={multiplier} raw={round(raw_strike,2)} resolved={final_str}'
-    )
+    # print(
+        # f'[STRIKE CALC] leg={leg_id} type={option_type} method=AtmMultiplier '
+        # f'atm={atm_strike} multiplier={multiplier} raw={round(raw_strike,2)} resolved={final_str}'
+    # )
 
     if snapshot_timestamp:
         doc = _chain_at_time(chain_col, underlying, expiry, final_str, option_type, snapshot_timestamp, market_cache)
@@ -783,15 +783,15 @@ def _select_atm_multiplier(
         doc = _chain_latest(chain_col, underlying, expiry, final_str, option_type, trade_date, market_cache)
 
     if not doc:
-        print(f'[STRIKE CALC FAILED] leg={leg_id} method=AtmMultiplier reason=no_chain_doc strike={final_str}')
+        # print(f'[STRIKE CALC FAILED] leg={leg_id} method=AtmMultiplier reason=no_chain_doc strike={final_str}')
         return StrikeResult(error='no_strike_for_atm_multiplier')
 
     entry_price = _safe_float(doc.get('close'))
     pct_change  = round((multiplier - 1) * 100, 4)
-    print(
-        f'[STRIKE CALC] leg={leg_id} method=AtmMultiplier '
-        f'resolved_strike={final_str} pct={pct_change:+.4f}% entry_price={entry_price}'
-    )
+    # print(
+        # f'[STRIKE CALC] leg={leg_id} method=AtmMultiplier '
+        # f'resolved_strike={final_str} pct={pct_change:+.4f}% entry_price={entry_price}'
+    # )
     return StrikeResult(
         strike=final_str, entry_price=entry_price, chain_doc=doc,
         meta={
@@ -823,10 +823,10 @@ def _select_atm_offset(
 
     step = 50 if underlying.upper() == 'NIFTY' else 100
     strike = _resolve_strike(spot_price, str(int(strike_param)), option_type, step)
-    print(
-        f'[STRIKE CALC] leg={leg_id} type={option_type} method=ATM/Offset '
-        f'spot={spot_price} param={strike_param} step={step} resolved_strike={strike}'
-    )
+    # print(
+        # f'[STRIKE CALC] leg={leg_id} type={option_type} method=ATM/Offset '
+        # f'spot={spot_price} param={strike_param} step={step} resolved_strike={strike}'
+    # )
 
     if snapshot_timestamp:
         doc = _chain_at_time(chain_col, underlying, expiry, strike, option_type, snapshot_timestamp, market_cache)
@@ -834,14 +834,14 @@ def _select_atm_offset(
         doc = _chain_latest(chain_col, underlying, expiry, strike, option_type, trade_date, market_cache)
 
     if not doc:
-        print(
-            f'[STRIKE CALC FAILED] leg={leg_id} type={option_type} method=ATM/Offset '
-            f'strike={strike} expiry={expiry} reason=no_chain_doc'
-        )
+        # print(
+            # f'[STRIKE CALC FAILED] leg={leg_id} type={option_type} method=ATM/Offset '
+            # f'strike={strike} expiry={expiry} reason=no_chain_doc'
+        # )
         return StrikeResult(error='no_chain_doc')
 
     entry_price = _safe_float(doc.get('close'))
-    print(f'[STRIKE CALC] leg={leg_id} type={option_type} method=ATM/Offset resolved_strike={strike} close={entry_price}')
+    # print(f'[STRIKE CALC] leg={leg_id} type={option_type} method=ATM/Offset resolved_strike={strike} close={entry_price}')
     return StrikeResult(strike=strike, entry_price=entry_price, chain_doc=doc)
 
 
@@ -885,11 +885,11 @@ def resolve_strike(
     """
     strike_param_float = _safe_float(strike_param_raw)
 
-    print(
-        f'[STRIKE CALC] leg={leg_id} type={option_type} entry_kind={entry_kind or "ATM"} '
-        f'strike_parameter={strike_param_raw} underlying={underlying} '
-        f'snapshot={snapshot_timestamp or trade_date}'
-    )
+    # print(
+        # f'[STRIKE CALC] leg={leg_id} type={option_type} entry_kind={entry_kind or "ATM"} '
+        # f'strike_parameter={strike_param_raw} underlying={underlying} '
+        # f'snapshot={snapshot_timestamp or trade_date}'
+    # )
 
     if 'PremiumCloseToStraddle' in entry_kind:
         result = _select_premium_close_to_straddle(
@@ -955,10 +955,10 @@ def resolve_strike(
         return result
 
     if result.entry_price <= 0:
-        print(
-            f'[STRIKE CALC FAILED] leg={leg_id} type={option_type} '
-            f'strike={result.strike} entry_price={result.entry_price} reason=entry_price_zero'
-        )
+        # print(
+            # f'[STRIKE CALC FAILED] leg={leg_id} type={option_type} '
+            # f'strike={result.strike} entry_price={result.entry_price} reason=entry_price_zero'
+        # )
         return StrikeResult(error='entry_price_zero')
 
     return result

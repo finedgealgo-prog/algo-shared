@@ -78,10 +78,10 @@ class _MockKiteSocketHub:
         session.set_mode(MODE_LTP, list(default_tokens))
         async with self._lock:
             self._sessions[session.session_id] = session
-        print(
-            f"[MOCK DEFAULT TOKENS] session={session.session_id} "
-            f"count={len(default_tokens)} tokens={sorted(default_tokens)}"
-        )
+        # print(
+            # f"[MOCK DEFAULT TOKENS] session={session.session_id} "
+            # f"count={len(default_tokens)} tokens={sorted(default_tokens)}"
+        # )
         session.task = asyncio.create_task(self._emit_loop(session))
         await self._send_message(
             session,
@@ -192,10 +192,10 @@ class _MockKiteSocketHub:
                     await asyncio.sleep(1)
                     continue
 
-                print(
-                    f"[MOCK SUBSCRIBED TOKENS] listen_time={current_time[11:16]} "
-                    f"count={len(subscribed_tokens)} tokens={sorted(subscribed_tokens)}"
-                )
+                # print(
+                    # f"[MOCK SUBSCRIBED TOKENS] listen_time={current_time[11:16]} "
+                    # f"count={len(subscribed_tokens)} tokens={sorted(subscribed_tokens)}"
+                # )
 
                 ticks = await asyncio.to_thread(
                     self._load_ticks,

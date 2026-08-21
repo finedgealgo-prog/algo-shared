@@ -93,7 +93,7 @@ class LegRangeMonitor:
 
     def start(self, loop: asyncio.AbstractEventLoop) -> None:
         if self._running:
-            print('[LegRangeMonitor] already running — start() ignored')
+            # print('[LegRangeMonitor] already running — start() ignored')
             return
 
         self._loop = loop
@@ -109,7 +109,7 @@ class LegRangeMonitor:
             self._task.cancel()
 
         self._task = loop.create_task(self._monitor_loop(), name='leg-range-monitor')
-        print('[LegRangeMonitor] started — checking every second')
+        # print('[LegRangeMonitor] started — checking every second')
 
     def stop(self) -> None:
         self._running = False
@@ -118,7 +118,7 @@ class LegRangeMonitor:
         self._task = None
         self._trades_cache = []
         self._cache_loaded_at = 0.0
-        print('[LegRangeMonitor] stopped')
+        # print('[LegRangeMonitor] stopped')
 
     # ── Main loop ─────────────────────────────────────────────────────────────
 
@@ -265,8 +265,8 @@ class LegRangeMonitor:
             }
             try:
                 self._db._db['algo_leg_range_cycles'].insert_one(cycle_doc)
-                print(f'[LegRangeMonitor] cycle created trade={trade_id} leg={leg_id} '
-                      f'type={rb_type} day1={day1} day2={day2}')
+                # print(f'[LegRangeMonitor] cycle created trade={trade_id} leg={leg_id} '
+                      # f'type={rb_type} day1={day1} day2={day2}')
             except Exception as exc:
                 if 'duplicate key' not in str(exc).lower():
                     log.warning('[LegRangeMonitor] cycle insert error trade=%s leg=%s: %s', trade_id, leg_id, exc)
@@ -375,8 +375,8 @@ class LegRangeMonitor:
                 'updated_at': now_ts,
             }},
         )
-        print(f'[LegRangeMonitor] range frozen trade={cycle["trade_id"]} leg={cycle["leg_id"]} '
-              f'high={range_high} low={range_low}')
+        # print(f'[LegRangeMonitor] range frozen trade={cycle["trade_id"]} leg={cycle["leg_id"]} '
+              # f'high={range_high} low={range_low}')
 
     def _arm_breakout_watch(self, cycle: dict) -> None:
         self._db._db['algo_leg_range_cycles'].find_one_and_update(
@@ -414,8 +414,8 @@ class LegRangeMonitor:
         if result is None:
             return  # another worker already won this transition
 
-        print(f'[LegRangeMonitor] breakout trade={cycle["trade_id"]} leg={cycle["leg_id"]} '
-              f'condition={condition} price={price}')
+        # print(f'[LegRangeMonitor] breakout trade={cycle["trade_id"]} leg={cycle["leg_id"]} '
+              # f'condition={condition} price={price}')
 
         from features.trading_core import queue_leg_range_breakout_entry
         stamped_cycle = self._db._db['algo_leg_range_cycles'].find_one({'_id': cycle['_id']})
@@ -509,8 +509,8 @@ class LegRangeMonitor:
             register_user_tokens(self._KITE_USER_ID_LEG_RANGE, [int(token)])
         except Exception as exc:
             log.warning('[LegRangeMonitor] token subscribe error token=%s: %s', token, exc)
-        print(f'[LegRangeMonitor] contract frozen trade={cycle["trade_id"]} leg={cycle["leg_id"]} '
-              f'strike={strike} expiry={expiry} token={token}')
+        # print(f'[LegRangeMonitor] contract frozen trade={cycle["trade_id"]} leg={cycle["leg_id"]} '
+              # f'strike={strike} expiry={expiry} token={token}')
 
     def _get_option_ltp(self, token: str) -> float | None:
         from features.broker_gateway import get_broker_ltp_map as get_ltp_map  # type: ignore

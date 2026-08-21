@@ -24,7 +24,7 @@ DB_NAME   = "stock_data"
 _TARGET   = "live" if MONGO_LIVE_DB_CONNECT else "local"
 DB_QUERY_STATUS = False
 
-print(f"[DB CONFIG] Connected to: {'Live VPS DB' if MONGO_LIVE_DB_CONNECT else 'Local MongoDB'} → {MONGO_URI}")
+# print(f"[DB CONFIG] Connected to: {'Live VPS DB' if MONGO_LIVE_DB_CONNECT else 'Local MongoDB'} → {MONGO_URI}")
 
 _log = logging.getLogger("db_activity")
 
@@ -136,13 +136,15 @@ class _MongoCommandLogger(monitoring.CommandListener):
         if event.command_name == "ping":
             _emit_query_log("[DB PING]", " ".join(parts))
             if _db_query_print_enabled():
-                print("[DB PING] " + " ".join(parts))
+                # print("[DB PING] " + " ".join(parts))
+                pass
             return
 
         _emit_query_log("[DB QUERY]", " ".join(parts))
         if _db_query_print_enabled():
-            print("[DB QUERY] " + " ".join(parts))
+            # print("[DB QUERY] " + " ".join(parts))
 
+            pass
     def failed(self, event):
         with self._lock:
             db_name, command = self._pending.pop(event.request_id, (event.database_name, {}))
@@ -162,9 +164,10 @@ class _MongoCommandLogger(monitoring.CommandListener):
         parts.append(f"error={_safe_scalar(event.failure)}")
         _emit_query_log("[DB QUERY ERROR]", " ".join(parts), error=True)
         if _db_query_print_enabled():
-            print("[DB QUERY ERROR] " + " ".join(parts))
+            # print("[DB QUERY ERROR] " + " ".join(parts))
 
 
+            pass
 class MongoData:
     _client_cache: dict[str, MongoClient] = {}
     _instance_cache: dict[str, "MongoData"] = {}
@@ -215,7 +218,8 @@ class MongoData:
             self._target = _target_from_uri(uri)
             if created_new_client:
                 if _db_query_print_enabled():
-                    print(f"[DB CONNECT INIT] db={DB_NAME} connect_init_ms={ms} target={self._target}")
+                    # print(f"[DB CONNECT INIT] db={DB_NAME} connect_init_ms={ms} target={self._target}")
+                    pass
                 _log.info("[DB CONNECT INIT] db=%s connect_init_ms=%s target=%s", DB_NAME, ms, self._target)
             else:
                 _log.debug("[DB CONNECT REUSE] db=%s acquire_ms=%s target=%s", DB_NAME, ms, self._target)
@@ -323,6 +327,40 @@ class MongoData:
                 name="spot_underlying_timestamp",
                 comment=self._comment("ensure_index", collection="option_chain_index_spot", index="spot_underlying_timestamp"),
             )
+            # Latest-tick lookups filter by `token` (not `underlying`) sorted
+            # timestamp desc — without this the query COLLSCANs the entire
+            # collection (millions of docs) on every tick, which was pegging
+            # mongod CPU.
+            self._spot.create_index(
+                [("token", ASCENDING), ("timestamp", DESCENDING)],
+                background=True,
+                name="spot_token_timestamp_desc",
+                comment=self._comment("ensure_index", collection="option_chain_index_spot", index="spot_token_timestamp_desc"),
+            )
+            self._db["active_option_tokens"].create_index(
+                [("token", ASCENDING)],
+                background=True,
+                name="active_option_tokens_token",
+                comment=self._comment("ensure_index", collection="active_option_tokens", index="active_option_tokens_token"),
+            )
+            self._db["active_option_tokens"].create_index(
+                [("instrument", ASCENDING), ("expiry", ASCENDING), ("strike", ASCENDING), ("option_type", ASCENDING)],
+                background=True,
+                name="active_option_tokens_instr_expiry_strike_type",
+                comment=self._comment("ensure_index", collection="active_option_tokens", index="active_option_tokens_instr_expiry_strike_type"),
+            )
+            self._db["algo_leg_feature_status"].create_index(
+                [("trade_id", ASCENDING)],
+                background=True,
+                name="leg_feature_status_trade_id",
+                comment=self._comment("ensure_index", collection="algo_leg_feature_status", index="leg_feature_status_trade_id"),
+            )
+            self._db["algo_leg_feature_status"].create_index(
+                [("trade_id", ASCENDING), ("feature", ASCENDING), ("status", ASCENDING)],
+                background=True,
+                name="leg_feature_status_trade_feature_status",
+                comment=self._comment("ensure_index", collection="algo_leg_feature_status", index="leg_feature_status_trade_feature_status"),
+            )
             # One doc per (user_id, page_id, symbol) — re-declared here so
             # it's self-healing on every boot instead of depending on
             # whatever one-off manual step originally created it.
@@ -402,7 +440,8 @@ class MongoData:
         except Exception as exc:
             ms = round((time.perf_counter() - t0) * 1000, 2)
             if _db_query_print_enabled():
-                print(f"[DB PING ERROR] label={label} ping_ms={ms} error={exc}")
+                # print(f"[DB PING ERROR] label={label} ping_ms={ms} error={exc}")
+                pass
             return None
 
     def get_holidays(self) -> set:

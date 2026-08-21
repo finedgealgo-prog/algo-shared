@@ -110,14 +110,14 @@ def _load_live_strategies(db: MongoData, trade_date: str, activation_mode: str) 
     if trade_date:
         query['creation_ts'] = {'$regex': f'^{trade_date}'}
 
-    print(
-        f'[LIVE MONITOR QUERY] '
-        f'activation_mode={query.get("activation_mode")} | '
-        f'active_on_server={query.get("active_on_server")} | '
-        f'trade_status={query.get("trade_status")} | '
-        f'status={query.get("status")} | '
-        f'creation_ts=^{trade_date}'
-    )
+    # print(
+        # f'[LIVE MONITOR QUERY] '
+        # f'activation_mode={query.get("activation_mode")} | '
+        # f'active_on_server={query.get("active_on_server")} | '
+        # f'trade_status={query.get("trade_status")} | '
+        # f'status={query.get("status")} | '
+        # f'creation_ts=^{trade_date}'
+    # )
     records = []
     for item in db._db['algo_trades'].find(query).sort('creation_ts', 1):
         trade_id = str(item.get('_id') or '')
@@ -160,7 +160,7 @@ def _subscribe_token_to_kite(token_str: str) -> None:
         subscribe_token = int(normalized_token) if _tm.__class__.__name__ != '_MockTickerManager' else normalized_token
         _tm._ticker.subscribe([subscribe_token])
         _tm._ticker.set_mode(_tm._ticker.MODE_LTP, [subscribe_token])
-        print(f'[TICKER SUBSCRIBE] token={normalized_token} source={_tm.__class__.__name__}')
+        # print(f'[TICKER SUBSCRIBE] token={normalized_token} source={_tm.__class__.__name__}')
     except Exception as exc:
         log.debug('ticker subscribe error token=%s: %s', token_str, exc)
 
@@ -305,10 +305,10 @@ def _execute_live_entry(
     from features.execution_socket import apply_resolved_live_entries
 
     applied = apply_resolved_live_entries(db, trade_doc, leg_entries, now_ts)
-    print(
-        f'[LIVE ENTRY APPLY] trade={str(trade_doc.get("_id") or "")} '
-        f'applied={len(applied)}'
-    )
+    # print(
+        # f'[LIVE ENTRY APPLY] trade={str(trade_doc.get("_id") or "")} '
+        # f'applied={len(applied)}'
+    # )
 
 
 async def _broadcast(message: str) -> None:
@@ -353,10 +353,10 @@ class _LiveMonitorLoop:
             db_change_watcher.start(trade_date=normalized_trade_date)
         except Exception as _dw_exc:
             log.warning('[LIVE MONITOR LOOP] db_change_watcher start error: %s', _dw_exc)
-        print(
-            f'[LIVE MONITOR LOOP] started | '
-            f'trade_date={self.trade_date} mode={self.activation_mode}'
-        )
+        # print(
+            # f'[LIVE MONITOR LOOP] started | '
+            # f'trade_date={self.trade_date} mode={self.activation_mode}'
+        # )
 
     def stop(self) -> None:
         was_running = self._running
@@ -370,8 +370,9 @@ class _LiveMonitorLoop:
         except Exception:
             pass
         if was_running:
-            print('[LIVE MONITOR LOOP] stopped')
+            # print('[LIVE MONITOR LOOP] stopped')
 
+            pass
     def get_status(self) -> dict[str, Any]:
         return {
             'running': self._running,
@@ -464,12 +465,12 @@ class _LiveMonitorLoop:
                         f'{item["underlying"]} = {item["ltp"]:.2f}'
                         for item in spot_ltp_list
                     ) or 'no spot data'
-                    print(
-                        f'[EMIT → update channel]  {now_ts}'
-                        f'  |  broker: {_tm.status}'
-                        f'  |  spot: {spot_parts}'
-                        f'  |  option tokens: {len(option_ltp_list)}'
-                    )
+                    # print(
+                        # f'[EMIT → update channel]  {now_ts}'
+                        # f'  |  broker: {_tm.status}'
+                        # f'  |  spot: {spot_parts}'
+                        # f'  |  option tokens: {len(option_ltp_list)}'
+                    # )
                 except Exception as exc:
                     log.error('ltp_update broadcast error: %s', exc)
                     notify_admin('entry_logic_error', f'ltp_update broadcast error: {exc}')
@@ -482,10 +483,10 @@ class _LiveMonitorLoop:
                     for rec in records:
                         rec['listen_time'] = listen_hhmm
 
-                    print(
-                        f'[LIVE MONITOR LOOP] {now_ts} '
-                        f'strategies={len(records)}'
-                    )
+                    # print(
+                        # f'[LIVE MONITOR LOOP] {now_ts} '
+                        # f'strategies={len(records)}'
+                    # )
 
                     for rec in records:
                         entry_raw   = str(rec.get('entry_time') or '')
@@ -502,24 +503,24 @@ class _LiveMonitorLoop:
                                 ticker_name,
                             )
                             quote_atm_price = resolve_atm_price(ticker_name, quote_spot_price) if quote_spot_price > 0 else 0
-                            print(
-                                f'  [QUOTE SPOT SNAPSHOT] '
-                                f'mode={self.activation_mode} | '
-                                f'ticker={ticker_name} | '
-                                f'quote_enabled={use_quote} | '
-                                f'instrument={quote_instrument or "NOT_FOUND"} | '
-                                f'spot_price={quote_spot_price} | '
-                                f'atm_price={quote_atm_price}'
-                            )
+                            # print(
+                                # f'  [QUOTE SPOT SNAPSHOT] '
+                                # f'mode={self.activation_mode} | '
+                                # f'ticker={ticker_name} | '
+                                # f'quote_enabled={use_quote} | '
+                                # f'instrument={quote_instrument or "NOT_FOUND"} | '
+                                # f'spot_price={quote_spot_price} | '
+                                # f'atm_price={quote_atm_price}'
+                            # )
 
-                        print(
-                            f'  group={rec["group_name"]} | '
-                            f'strategy={rec["name"]} | '
-                            f'ticker={ticker_name} | '
-                            f'entry={entry_hhmm} | '
-                            f'current={listen_hhmm} | '
-                            f'open_legs={rec["open_legs"]}/{rec["total_legs"]}'
-                        )
+                        # print(
+                            # f'  group={rec["group_name"]} | '
+                            # f'strategy={rec["name"]} | '
+                            # f'ticker={ticker_name} | '
+                            # f'entry={entry_hhmm} | '
+                            # f'current={listen_hhmm} | '
+                            # f'open_legs={rec["open_legs"]}/{rec["total_legs"]}'
+                        # )
 
                         # Entry condition: current_time >= entry_time and legs not yet entered.
                         # is_paused: a sibling leg's entry already failed for this strategy —
@@ -539,24 +540,24 @@ class _LiveMonitorLoop:
                                 now_ts,
                             )
                             atm_price  = resolve_atm_price(ticker_name, spot_price) if spot_price > 0 else 0
-                            print(
-                                f'  [ENTRY MARKET SNAPSHOT] '
-                                f'mode={self.activation_mode} | '
-                                f'ticker={ticker_name} | '
-                                f'spot_source={spot_source} | '
-                                f'spot_token={spot_token or "NOT_FOUND"} | '
-                                f'spot_price={spot_price} | '
-                                f'atm_price={atm_price}'
-                            )
-                            print(
-                                f'  [ENTRY CONDITION MET] '
-                                f'mode={self.activation_mode} | '
-                                f'ticker={ticker_name} | '
-                                f'entry_time={entry_hhmm} | '
-                                f'current_time={listen_hhmm} | '
-                                f'spot_price={spot_price} | '
-                                f'atm_price={atm_price}'
-                            )
+                            # print(
+                                # f'  [ENTRY MARKET SNAPSHOT] '
+                                # f'mode={self.activation_mode} | '
+                                # f'ticker={ticker_name} | '
+                                # f'spot_source={spot_source} | '
+                                # f'spot_token={spot_token or "NOT_FOUND"} | '
+                                # f'spot_price={spot_price} | '
+                                # f'atm_price={atm_price}'
+                            # )
+                            # print(
+                                # f'  [ENTRY CONDITION MET] '
+                                # f'mode={self.activation_mode} | '
+                                # f'ticker={ticker_name} | '
+                                # f'entry_time={entry_hhmm} | '
+                                # f'current_time={listen_hhmm} | '
+                                # f'spot_price={spot_price} | '
+                                # f'atm_price={atm_price}'
+                            # )
                             rec['entry_condition_met'] = True
                             rec['spot_price']          = spot_price
                             rec['atm_price']           = atm_price
@@ -604,19 +605,19 @@ class _LiveMonitorLoop:
                                             _subscribe_token_to_kite(token)
                                         ltp = _get_live_option_ltp(token) if token else 0.0
 
-                                        print(
-                                            f'    [LEG ENTRY MARKET] id={leg_id} | '
-                                            f'mode={self.activation_mode} | '
-                                            f'option={option_raw} | '
-                                            f'expiry={expiry} | '
-                                            f'strike={strike} | '
-                                            f'token={token or "NOT_FOUND"} | '
-                                            f'symbol={symbol or "-"} | '
-                                            f'spot_token={spot_token or "NOT_FOUND"} | '
-                                            f'spot_price={spot_price} | '
-                                            f'atm_price={atm_price} | '
-                                            f'ltp={ltp}'
-                                        )
+                                        # print(
+                                            # f'    [LEG ENTRY MARKET] id={leg_id} | '
+                                            # f'mode={self.activation_mode} | '
+                                            # f'option={option_raw} | '
+                                            # f'expiry={expiry} | '
+                                            # f'strike={strike} | '
+                                            # f'token={token or "NOT_FOUND"} | '
+                                            # f'symbol={symbol or "-"} | '
+                                            # f'spot_token={spot_token or "NOT_FOUND"} | '
+                                            # f'spot_price={spot_price} | '
+                                            # f'atm_price={atm_price} | '
+                                            # f'ltp={ltp}'
+                                        # )
 
                                         if token and expiry and strike:
                                             leg_entries.append({
@@ -681,7 +682,7 @@ class _LiveMonitorLoop:
                 db.close()
             except Exception:
                 pass
-            print('[LIVE MONITOR LOOP] exited')
+            # print('[LIVE MONITOR LOOP] exited')
 
 
 # Singleton — imported by api.py

@@ -1790,10 +1790,10 @@ def refresh_leg_feature_status_at_fill(
     except Exception as _e:
         log.warning('refresh_feature leg_entry error leg=%s: %s', leg_id, _e)
 
-    print(
-        f'[FEATURE STATUS REFRESHED] trade={trade_id} leg={leg_id} '
-        f'fill={fill_price} sl={sl_price} tp={tp_price}'
-    )
+    # print(
+        # f'[FEATURE STATUS REFRESHED] trade={trade_id} leg={leg_id} '
+        # f'fill={fill_price} sl={sl_price} tp={tp_price}'
+    # )
 
 
 def trigger_leg_feature(
@@ -2148,14 +2148,14 @@ def upsert_broker_feature_status(
             'source_event': 'broker_level_trigger',
         }
         result = col.insert_one(payload)
-        print('[BROKER FEATURE STATUS INSERTED]', {
-            'id': str(result.inserted_id),
-            'broker': broker_id,
-            'feature': resolved_feature,
-            'trade_id': payload['trade_id'],
-            'strategy_name': payload['strategy_name'],
-            'timestamp': now,
-        })
+        # print('[BROKER FEATURE STATUS INSERTED]', {
+            # 'id': str(result.inserted_id),
+            # 'broker': broker_id,
+            # 'feature': resolved_feature,
+            # 'trade_id': payload['trade_id'],
+            # 'strategy_name': payload['strategy_name'],
+            # 'timestamp': now,
+        # })
     except Exception as exc:
         log.error('upsert_broker_feature_status error broker=%s feature=%s: %s', broker_id, resolved_feature, exc)
 

@@ -180,15 +180,15 @@ async def get_chart_state(
     tv_alerts (see GET /alerts), not nested in this doc anymore."""
     import time as _t  # TEMPORARY DIAGNOSTIC — remove with the prints below
     _t0 = _t.perf_counter()
-    print(f"[TIMING chart-state] ENTER (auth already resolved by Depends) t=0.000s")
+    # print(f"[TIMING chart-state] ENTER (auth already resolved by Depends) t=0.000s")
     try:
         user_id = _get_required_user_id(current_user)
-        print(f"[TIMING chart-state] got user_id={user_id} t={_t.perf_counter()-_t0:.3f}s")
+        # print(f"[TIMING chart-state] got user_id={user_id} t={_t.perf_counter()-_t0:.3f}s")
         doc = _tv_chart_state_col.find_one(
             {"user_id": user_id, "page_id": page_id, "symbol": symbol},
             {"_id": 0, "layout": 1, "resolution": 1, "updated_at": 1, "page_id": 1, "symbol": 1},
         )
-        print(f"[TIMING chart-state] find_one done, doc={'found' if doc else 'none'} t={_t.perf_counter()-_t0:.3f}s")
+        # print(f"[TIMING chart-state] find_one done, doc={'found' if doc else 'none'} t={_t.perf_counter()-_t0:.3f}s")
         result = {
             "status": "success",
             "state": doc
@@ -200,13 +200,13 @@ async def get_chart_state(
                 "updated_at": None,
             },
         }
-        print(f"[TIMING chart-state] EXIT success t={_t.perf_counter()-_t0:.3f}s")
+        # print(f"[TIMING chart-state] EXIT success t={_t.perf_counter()-_t0:.3f}s")
         return result
     except HTTPException:
-        print(f"[TIMING chart-state] EXIT HTTPException t={_t.perf_counter()-_t0:.3f}s")
+        # print(f"[TIMING chart-state] EXIT HTTPException t={_t.perf_counter()-_t0:.3f}s")
         raise
     except Exception as exc:
-        print(f"[TIMING chart-state] EXIT Exception={exc} t={_t.perf_counter()-_t0:.3f}s")
+        # print(f"[TIMING chart-state] EXIT Exception={exc} t={_t.perf_counter()-_t0:.3f}s")
         return {"status": "error", "message": str(exc)}
 
 
@@ -251,12 +251,12 @@ async def list_chart_alerts(
     alert created, never a shared array field rewritten on every save."""
     import time as _t  # TEMPORARY DIAGNOSTIC — remove with the prints below
     _t0 = _t.perf_counter()
-    print(f"[TIMING alerts] ENTER (auth already resolved by Depends) t=0.000s")
+    # print(f"[TIMING alerts] ENTER (auth already resolved by Depends) t=0.000s")
     try:
         user_id = _get_required_user_id(current_user)
-        print(f"[TIMING alerts] got user_id={user_id} t={_t.perf_counter()-_t0:.3f}s")
+        # print(f"[TIMING alerts] got user_id={user_id} t={_t.perf_counter()-_t0:.3f}s")
         docs = list(_tv_alerts_col.find({"user_id": user_id, "page_id": page_id, "symbol": symbol}, {"_id": 0}))
-        print(f"[TIMING alerts] find() done, {len(docs)} docs t={_t.perf_counter()-_t0:.3f}s")
+        # print(f"[TIMING alerts] find() done, {len(docs)} docs t={_t.perf_counter()-_t0:.3f}s")
         # Defensive: alerts saved before the _resolve_webhook_scope fix above
         # may still have a raw ObjectId sitting in webhook_owner_id — pydantic
         # can't serialize that, so stringify it here rather than 500ing on
@@ -265,13 +265,13 @@ async def list_chart_alerts(
             owner_id = doc.get("webhook_owner_id")
             if isinstance(owner_id, ObjectId):
                 doc["webhook_owner_id"] = str(owner_id)
-        print(f"[TIMING alerts] EXIT success t={_t.perf_counter()-_t0:.3f}s")
+        # print(f"[TIMING alerts] EXIT success t={_t.perf_counter()-_t0:.3f}s")
         return {"status": "success", "alerts": docs}
     except HTTPException:
-        print(f"[TIMING alerts] EXIT HTTPException t={_t.perf_counter()-_t0:.3f}s")
+        # print(f"[TIMING alerts] EXIT HTTPException t={_t.perf_counter()-_t0:.3f}s")
         raise
     except Exception as exc:
-        print(f"[TIMING alerts] EXIT Exception={exc} t={_t.perf_counter()-_t0:.3f}s")
+        # print(f"[TIMING alerts] EXIT Exception={exc} t={_t.perf_counter()-_t0:.3f}s")
         return {"status": "error", "message": str(exc)}
 
 

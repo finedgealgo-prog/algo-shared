@@ -22,6 +22,7 @@ Live is never blocked by fast-forward because each mode has its own worker.
 from __future__ import annotations
 
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from threading import Condition, Lock, Thread
 import logging
@@ -153,6 +154,28 @@ def _persist_spot_ticks(db: MongoData, spot_ticks_received: list[tuple[str, floa
 # the same process share that same pool.
 _MOMENTUM_BATCH_MAX_WORKERS = 90
 
+# Long-lived, lazily-created pool — reused across every tick instead of
+# `with ThreadPoolExecutor(...)` spinning up and tearing down 90 OS threads
+# every single tick (live/fast-forward tick every ~250ms-1s, this pass runs
+# for ALL running trades on every one of them). Thread creation/teardown is
+# a real syscall cost; at continuous tick rates that churn adds up to
+# genuine CPU overhead for no benefit, since the same bounded worker count
+# is needed every time anyway.
+_momentum_batch_pool: ThreadPoolExecutor | None = None
+_momentum_batch_pool_lock = Lock()
+
+
+def _get_momentum_batch_pool() -> ThreadPoolExecutor:
+    global _momentum_batch_pool
+    if _momentum_batch_pool is None:
+        with _momentum_batch_pool_lock:
+            if _momentum_batch_pool is None:
+                _momentum_batch_pool = ThreadPoolExecutor(
+                    max_workers=_MOMENTUM_BATCH_MAX_WORKERS,
+                    thread_name_prefix="momentum_batch",
+                )
+    return _momentum_batch_pool
+
 
 def _process_one_trade_momentum(
     db: MongoData,
@@ -206,10 +229,10 @@ def _process_one_trade_momentum(
         if entered_ids:
             trade = db._db['algo_trades'].find_one({'_id': trade_id}) or trade
             mark_execute_order_dirty_from_trade(trade)
-            print(
-                f'[MOMENTUM ENTERED] trade_id={trade_id} '
-                f'mode={activation_mode} legs={entered_ids}'
-            )
+            # print(
+                # f'[MOMENTUM ENTERED] trade_id={trade_id} '
+                # f'mode={activation_mode} legs={entered_ids}'
+            # )
     except Exception as exc:
         logger.error('momentum batch error trade=%s mode=%s: %s', trade_id, activation_mode, exc)
 
@@ -274,17 +297,16 @@ def _run_momentum_for_live_ff(
         )
         return
 
-    from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(max_workers=_MOMENTUM_BATCH_MAX_WORKERS) as pool:
-        futures = [
-            pool.submit(
-                _process_one_trade_momentum,
-                db, trade_id, trade_date, activation_mode, now_ts, chain_col, ltp_map, spot_map,
-            )
-            for trade_id in trade_ids
-        ]
-        for future in futures:
-            future.result()  # re-raise is impossible here — errors are caught inside the helper
+    pool = _get_momentum_batch_pool()
+    futures = [
+        pool.submit(
+            _process_one_trade_momentum,
+            db, trade_id, trade_date, activation_mode, now_ts, chain_col, ltp_map, spot_map,
+        )
+        for trade_id in trade_ids
+    ]
+    for future in futures:
+        future.result()  # re-raise is impossible here — errors are caught inside the helper
 
 
 def _run_entries_for_mode(
@@ -431,11 +453,11 @@ class _LiveTickDispatcher:
                 if now_monotonic - last_run_at < min_interval_seconds:
                     continue
                 last_run_at = now_monotonic
-                print(
-                    f'[{activation_mode.upper()} {int(min_interval_seconds)}s CHECK] '
-                    f'tick-driven SL/target/lazy-leg check running '
-                    f'trade_date={task.trade_date} now_ts={task.now_ts}'
-                )
+                # print(
+                    # f'[{activation_mode.upper()} {int(min_interval_seconds)}s CHECK] '
+                    # f'tick-driven SL/target/lazy-leg check running '
+                    # f'trade_date={task.trade_date} now_ts={task.now_ts}'
+                # )
             db = MongoData()
             try:
                 broker_live_tick(

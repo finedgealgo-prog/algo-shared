@@ -1153,14 +1153,15 @@ def compute_strategy_mtm(
     legs_snapshot: list[dict] = []
 
     if SHOW_PRINT_STATEMENT:
-        print('[MTM INPUT]', {
-            'trade_id': normalized_id,
-            'timestamp': now_ts,
-            'history_docs': len(history_docs),
-            'open_positions': len(open_positions or []),
-            'open_leg_ids': [str((pos or {}).get('leg_id') or '') for pos in (open_positions or [])],
-        })
+        # print('[MTM INPUT]', {
+            # 'trade_id': normalized_id,
+            # 'timestamp': now_ts,
+            # 'history_docs': len(history_docs),
+            # 'open_positions': len(open_positions or []),
+            # 'open_leg_ids': [str((pos or {}).get('leg_id') or '') for pos in (open_positions or [])],
+        # })
 
+        pass
     for doc in history_docs:
         entry_trade = doc.get('entry_trade') if isinstance(doc.get('entry_trade'), dict) else {}
         if not entry_trade:
@@ -1195,21 +1196,22 @@ def compute_strategy_mtm(
         pnl = ((entry_price - current_price) if sell else (current_price - entry_price)) * qty
         total_mtm += pnl
         if SHOW_PRINT_STATEMENT:
-            print('[MTM LEG]', {
-                'trade_id': normalized_id,
-                'leg_id': leg_id,
-                'strike': doc.get('strike'),
-                'option_type': str(doc.get('option') or doc.get('option_type') or ''),
-                'token': str(doc.get('token') or ''),
-                'symbol': str(doc.get('symbol') or ''),
-                'entry_price': entry_price,
-                'current_price': current_price,
-                'qty': qty,
-                'sell': sell,
-                'used_open_position': bool(ltp_by_leg.get(leg_id)),
-                'last_saw_price': safe_float(doc.get('last_saw_price')),
-                'pnl': round(pnl, 2),
-            })
+            # print('[MTM LEG]', {
+                # 'trade_id': normalized_id,
+                # 'leg_id': leg_id,
+                # 'strike': doc.get('strike'),
+                # 'option_type': str(doc.get('option') or doc.get('option_type') or ''),
+                # 'token': str(doc.get('token') or ''),
+                # 'symbol': str(doc.get('symbol') or ''),
+                # 'entry_price': entry_price,
+                # 'current_price': current_price,
+                # 'qty': qty,
+                # 'sell': sell,
+                # 'used_open_position': bool(ltp_by_leg.get(leg_id)),
+                # 'last_saw_price': safe_float(doc.get('last_saw_price')),
+                # 'pnl': round(pnl, 2),
+            # })
+            pass
         legs_snapshot.append({
             'leg_id':      leg_id,
             'pnl':         round(pnl, 2),
@@ -1728,11 +1730,11 @@ def check_broker_sl_target(
                         )
                     except Exception as exc:
                         log.warning('[SL TRAIL STATE RESET] save error: %s', exc)
-                    print('[SL TRAIL STATE RESET]', {
-                        'timestamp': ctx.now_ts, 'broker': _bkr, 'mode': _mode,
-                        'reason': 'settings changed or new run date',
-                        'old_sig': _stored_sl_sig, 'new_sig': _sl_sig,
-                    })
+                    # print('[SL TRAIL STATE RESET]', {
+                        # 'timestamp': ctx.now_ts, 'broker': _bkr, 'mode': _mode,
+                        # 'reason': 'settings changed or new run date',
+                        # 'old_sig': _stored_sl_sig, 'new_sig': _sl_sig,
+                    # })
                 else:
                     _sl_peak_mtm = safe_float(settings.get('sl_peak_mtm') or 0)
                 _sl_state_upd: dict = {}
@@ -1746,19 +1748,19 @@ def check_broker_sl_target(
                 effective_sl_val = min(_new_eff, _prev_eff)
                 if effective_sl_val < _prev_eff:
                     _sl_state_upd['effective_sl'] = effective_sl_val
-                    print('[BROKER SL TRAIL UPDATE]', {
-                        'timestamp':   ctx.now_ts,
-                        'broker':      _bkr,
-                        'mode':        _mode,
-                        'broker_mtm':  total_mtm,
-                        'original_sl': sl_val,
-                        'old_eff_sl':  _prev_eff,
-                        'new_eff_sl':  effective_sl_val,
-                        'sl_peak_mtm': _sl_peak_mtm,
-                        'trail_steps': _steps,
-                        'trail_every': _sl_trail_every,
-                        'trail_by':    _sl_trail_by,
-                    })
+                    # print('[BROKER SL TRAIL UPDATE]', {
+                        # 'timestamp':   ctx.now_ts,
+                        # 'broker':      _bkr,
+                        # 'mode':        _mode,
+                        # 'broker_mtm':  total_mtm,
+                        # 'original_sl': sl_val,
+                        # 'old_eff_sl':  _prev_eff,
+                        # 'new_eff_sl':  effective_sl_val,
+                        # 'sl_peak_mtm': _sl_peak_mtm,
+                        # 'trail_steps': _steps,
+                        # 'trail_every': _sl_trail_every,
+                        # 'trail_by':    _sl_trail_by,
+                    # })
                 if _sl_state_upd and _settings_id is not None:
                     try:
                         ctx.db._db[COL_BROKER_SL].update_one(
@@ -1768,18 +1770,18 @@ def check_broker_sl_target(
                         mark_broker_settings_dirty(_uid, _mode)
                     except Exception as exc:
                         log.warning('[SL TRAIL STATE] save error: %s', exc)
-                print('[BROKER SL TRAIL CHECK]', {
-                    'timestamp':     ctx.now_ts,
-                    'broker':        _bkr,
-                    'mode':          _mode,
-                    'broker_mtm':    total_mtm,
-                    'original_sl':   sl_val,
-                    'effective_sl':  effective_sl_val,
-                    'sl_peak_mtm':   _sl_peak_mtm,
-                    'trail_steps':   _steps,
-                    'trail_every':   _sl_trail_every,
-                    'trail_by':      _sl_trail_by,
-                })
+                # print('[BROKER SL TRAIL CHECK]', {
+                    # 'timestamp':     ctx.now_ts,
+                    # 'broker':        _bkr,
+                    # 'mode':          _mode,
+                    # 'broker_mtm':    total_mtm,
+                    # 'original_sl':   sl_val,
+                    # 'effective_sl':  effective_sl_val,
+                    # 'sl_peak_mtm':   _sl_peak_mtm,
+                    # 'trail_steps':   _steps,
+                    # 'trail_every':   _sl_trail_every,
+                    # 'trail_by':      _sl_trail_by,
+                # })
 
         sl_rem  = round(total_mtm + safe_float(effective_sl_val), 2)  if effective_sl_val  else None
         tgt_rem = round(safe_float(tgt_val) - total_mtm, 2) if tgt_val else None
@@ -1787,38 +1789,38 @@ def check_broker_sl_target(
         tgt_status = 'HIT' if (tgt_val and total_mtm >= safe_float(tgt_val)) else 'active'
 
         # ── Print SL/TGT check every tick ────────────────────────────────
-        print('[BROKER SL/TGT CHECK]', {
-            'timestamp':     ctx.now_ts,
-            'user_id':       _uid,
-            'broker':        _bkr,
-            'mode':          _mode,
-            'open_mtm':      open_mtm,
-            'closed_mtm':    closed_mtm,
-            'broker_mtm':    total_mtm,
-            'broker_sl':     effective_sl_val,
-            'original_sl':   sl_val if effective_sl_val != sl_val else None,
-            'sl_remaining':  sl_rem,
-            'sl_status':     sl_status,
-            'broker_target': tgt_val,
-            'tgt_remaining': tgt_rem,
-            'tgt_status':    tgt_status,
-            'open_trades':   len(open_trades),
-            'total_trades':  len(group),
-        })
+        # print('[BROKER SL/TGT CHECK]', {
+            # 'timestamp':     ctx.now_ts,
+            # 'user_id':       _uid,
+            # 'broker':        _bkr,
+            # 'mode':          _mode,
+            # 'open_mtm':      open_mtm,
+            # 'closed_mtm':    closed_mtm,
+            # 'broker_mtm':    total_mtm,
+            # 'broker_sl':     effective_sl_val,
+            # 'original_sl':   sl_val if effective_sl_val != sl_val else None,
+            # 'sl_remaining':  sl_rem,
+            # 'sl_status':     sl_status,
+            # 'broker_target': tgt_val,
+            # 'tgt_remaining': tgt_rem,
+            # 'tgt_status':    tgt_status,
+            # 'open_trades':   len(open_trades),
+            # 'total_trades':  len(group),
+        # })
 
         # ── Shared fire helper ────────────────────────────────────────────
         def _fire(reason: str, lock_floor: float = 0.0) -> None:
             """Close all open trades + disable settings + collect hit IDs."""
             trade_ids = [str(t.get('_id') or '') for t in open_trades]
-            print(f'[BROKER {reason}]', {
-                'timestamp':           ctx.now_ts,
-                'broker':              _bkr,
-                'user_id':             _uid,
-                'mode':                _mode,
-                'broker_mtm':          total_mtm,
-                'lock_floor':          lock_floor if lock_floor else None,
-                'squaring_off_trades': trade_ids,
-            })
+            # print(f'[BROKER {reason}]', {
+                # 'timestamp':           ctx.now_ts,
+                # 'broker':              _bkr,
+                # 'user_id':             _uid,
+                # 'mode':                _mode,
+                # 'broker_mtm':          total_mtm,
+                # 'lock_floor':          lock_floor if lock_floor else None,
+                # 'squaring_off_trades': trade_ids,
+            # })
             try:
                 from features.notification_manager import upsert_broker_feature_status  # type: ignore
                 _feature_name = 'broker_sl' if 'SL' in str(reason or '').upper() else 'broker_target'
@@ -1847,12 +1849,12 @@ def check_broker_sl_target(
                     {'broker': _bkr, 'user_id': _uid, 'activation_mode': _mode, 'active_on_server': True},
                     {'$set': {'active_on_server': False, 'status': SQUARED_OFF_STATUS, 'trade_status': TRADE_STATUS_SQUARED_OFF}},
                 )
-                print(f'  [BROKER {reason}] group close matched={res.matched_count} modified={res.modified_count}')
+                # print(f'  [BROKER {reason}] group close matched={res.matched_count} modified={res.modified_count}')
             except Exception as exc:
                 log.warning('[BROKER %s] bulk close error: %s', reason, exc)
             # Step 3 — disable settings (status → 0) so next tick skips
             disable_broker_sl_settings(ctx.db, _uid, _bkr, _mode)
-            print(f'  [BROKER {reason}] settings disabled user={_uid[:8]}.. broker={_bkr[:8]}..')
+            # print(f'  [BROKER {reason}] settings disabled user={_uid[:8]}.. broker={_bkr[:8]}..')
             try:
                 from features.execution_socket import mark_broker_settings_dirty  # type: ignore
                 mark_broker_settings_dirty(_uid, _mode)
@@ -1918,15 +1920,15 @@ def check_broker_sl_target(
                 current_lock_floor = safe_float(settings.get('current_lock_floor') or 0)
                 lock_peak_mtm      = safe_float(settings.get('lock_peak_mtm') or 0)
                 _state_updates['lock_settings_sig'] = _lock_sig
-                print('[LOCK SIG UPDATED - ACTIVATION PRESERVED]', {
-                    'timestamp':   ctx.now_ts,
-                    'broker':      _bkr,
-                    'mode':        _mode,
-                    'reason':      'settings changed but lock already activated — not resetting',
-                    'lock_floor':  current_lock_floor,
-                    'old_sig':     _stored_lock_sig,
-                    'new_sig':     _lock_sig,
-                })
+                # print('[LOCK SIG UPDATED - ACTIVATION PRESERVED]', {
+                    # 'timestamp':   ctx.now_ts,
+                    # 'broker':      _bkr,
+                    # 'mode':        _mode,
+                    # 'reason':      'settings changed but lock already activated — not resetting',
+                    # 'lock_floor':  current_lock_floor,
+                    # 'old_sig':     _stored_lock_sig,
+                    # 'new_sig':     _lock_sig,
+                # })
             else:
                 # Lock not yet activated — safe to reset for the new config
                 lock_activated     = False
@@ -1938,14 +1940,14 @@ def check_broker_sl_target(
                     'current_lock_floor': 0.0,
                     'lock_peak_mtm':      0.0,
                 })
-                print('[LOCK STATE RESET]', {
-                    'timestamp':  ctx.now_ts,
-                    'broker':     _bkr,
-                    'mode':       _mode,
-                    'reason':     'settings changed or new run date',
-                    'old_sig':    _stored_lock_sig,
-                    'new_sig':    _lock_sig,
-                })
+                # print('[LOCK STATE RESET]', {
+                    # 'timestamp':  ctx.now_ts,
+                    # 'broker':     _bkr,
+                    # 'mode':       _mode,
+                    # 'reason':     'settings changed or new run date',
+                    # 'old_sig':    _stored_lock_sig,
+                    # 'new_sig':    _lock_sig,
+                # })
         else:
             lock_activated     = _was_lock_activated
             current_lock_floor = safe_float(settings.get('current_lock_floor') or 0)
@@ -1977,37 +1979,37 @@ def check_broker_sl_target(
                     'lock_activated_at':   ctx.now_ts,
                     'lock_activation_mtm': total_mtm,
                 })
-                print('[LOCK ACTIVATED]', {
-                    'timestamp':         ctx.now_ts,
-                    'broker':            _bkr,
-                    'mode':              _mode,
-                    'broker_mtm':        total_mtm,
-                    'instrument_move':   lat_instrument_move,
-                    'lock_floor_set_to': lat_stop_loss_move,
-                    'trail_enabled':     has_trail,
-                })
+                # print('[LOCK ACTIVATED]', {
+                    # 'timestamp':         ctx.now_ts,
+                    # 'broker':            _bkr,
+                    # 'mode':              _mode,
+                    # 'broker_mtm':        total_mtm,
+                    # 'instrument_move':   lat_instrument_move,
+                    # 'lock_floor_set_to': lat_stop_loss_move,
+                    # 'trail_enabled':     has_trail,
+                # })
             else:
                 # Lock not yet activated — print full settings snapshot for cross-verification
-                print('[BROKER LOCK CHECK]', {
-                    'timestamp':         ctx.now_ts,
-                    'broker':            _bkr,
-                    'mode':              _mode,
-                    'broker_mtm':        total_mtm,
-                    'lock_activated':    False,
-                    # ── LockAndTrail config (from DB) ──
-                    'activate_at':       lat_instrument_move,
-                    'lock_profit':       lat_stop_loss_move,
-                    'remaining_to_lock': round(lat_instrument_move - total_mtm, 2),
-                    # ── OverallTrailSL config (from DB) ──
-                    'trail_enabled':     has_trail,
-                    'trail_every':       trail_every if has_trail else None,
-                    'trail_by':          trail_by    if has_trail else None,
-                    # ── StopLoss / Target (from DB) ──
-                    'broker_sl':         sl_val,
-                    'broker_target':     tgt_val,
-                    # ── Signature: changes when settings edited mid-run ──
-                    'settings_sig':      _lock_sig,
-                })
+                # print('[BROKER LOCK CHECK]', {
+                    # 'timestamp':         ctx.now_ts,
+                    # 'broker':            _bkr,
+                    # 'mode':              _mode,
+                    # 'broker_mtm':        total_mtm,
+                    # 'lock_activated':    False,
+                    # # ── LockAndTrail config (from DB) ──
+                    # 'activate_at':       lat_instrument_move,
+                    # 'lock_profit':       lat_stop_loss_move,
+                    # 'remaining_to_lock': round(lat_instrument_move - total_mtm, 2),
+                    # # ── OverallTrailSL config (from DB) ──
+                    # 'trail_enabled':     has_trail,
+                    # 'trail_every':       trail_every if has_trail else None,
+                    # 'trail_by':          trail_by    if has_trail else None,
+                    # # ── StopLoss / Target (from DB) ──
+                    # 'broker_sl':         sl_val,
+                    # 'broker_target':     tgt_val,
+                    # # ── Signature: changes when settings edited mid-run ──
+                    # 'settings_sig':      _lock_sig,
+                # })
                 continue
 
         # ── 3b. Update peak MTM ───────────────────────────────────────────
@@ -2024,18 +2026,18 @@ def check_broker_sl_target(
             trail_steps  = int(profit_above / trail_every) if profit_above >= trail_every else 0
             new_floor    = round(lat_stop_loss_move + trail_steps * trail_by, 2)
             if new_floor > current_lock_floor:
-                print('[LOCK TRAIL UPDATE]', {
-                    'timestamp':       ctx.now_ts,
-                    'broker':          _bkr,
-                    'mode':            _mode,
-                    'broker_mtm':      total_mtm,
-                    'lock_peak_mtm':   lock_peak_mtm,
-                    'old_lock_floor':  current_lock_floor,
-                    'new_lock_floor':  new_floor,
-                    'trail_steps':     trail_steps,
-                    'trail_every':     trail_every,
-                    'trail_by':        trail_by,
-                })
+                # print('[LOCK TRAIL UPDATE]', {
+                    # 'timestamp':       ctx.now_ts,
+                    # 'broker':          _bkr,
+                    # 'mode':            _mode,
+                    # 'broker_mtm':      total_mtm,
+                    # 'lock_peak_mtm':   lock_peak_mtm,
+                    # 'old_lock_floor':  current_lock_floor,
+                    # 'new_lock_floor':  new_floor,
+                    # 'trail_steps':     trail_steps,
+                    # 'trail_every':     trail_every,
+                    # 'trail_by':        trail_by,
+                # })
                 current_lock_floor = new_floor
                 _state_updates['current_lock_floor'] = new_floor
 
@@ -2067,29 +2069,29 @@ def check_broker_sl_target(
                 log.warning('[LOCK STATE] save error: %s', exc)
 
         # ── Print lock status every tick ──────────────────────────────────
-        print('[BROKER LOCK CHECK]', {
-            'timestamp':         ctx.now_ts,
-            'broker':            _bkr,
-            'mode':              _mode,
-            'broker_mtm':        total_mtm,
-            'lock_activated':    lock_activated,
-            # ── Lock state ──
-            'lock_floor':        current_lock_floor,
-            'lock_peak_mtm':     lock_peak_mtm,
-            'remaining_to_exit': round(total_mtm - current_lock_floor, 2),
-            # ── LockAndTrail config (from DB) ──
-            'activate_at':       lat_instrument_move,
-            'lock_profit':       lat_stop_loss_move,
-            # ── OverallTrailSL config (from DB) ──
-            'trail_enabled':     has_trail,
-            'trail_every':       trail_every if has_trail else None,
-            'trail_by':          trail_by    if has_trail else None,
-            # ── StopLoss / Target (from DB) ──
-            'broker_sl':         sl_val,
-            'broker_target':     tgt_val,
-            # ── Signature: changes when settings edited mid-run ──
-            'settings_sig':      _lock_sig,
-        })
+        # print('[BROKER LOCK CHECK]', {
+            # 'timestamp':         ctx.now_ts,
+            # 'broker':            _bkr,
+            # 'mode':              _mode,
+            # 'broker_mtm':        total_mtm,
+            # 'lock_activated':    lock_activated,
+            # # ── Lock state ──
+            # 'lock_floor':        current_lock_floor,
+            # 'lock_peak_mtm':     lock_peak_mtm,
+            # 'remaining_to_exit': round(total_mtm - current_lock_floor, 2),
+            # # ── LockAndTrail config (from DB) ──
+            # 'activate_at':       lat_instrument_move,
+            # 'lock_profit':       lat_stop_loss_move,
+            # # ── OverallTrailSL config (from DB) ──
+            # 'trail_enabled':     has_trail,
+            # 'trail_every':       trail_every if has_trail else None,
+            # 'trail_by':          trail_by    if has_trail else None,
+            # # ── StopLoss / Target (from DB) ──
+            # 'broker_sl':         sl_val,
+            # 'broker_target':     tgt_val,
+            # # ── Signature: changes when settings edited mid-run ──
+            # 'settings_sig':      _lock_sig,
+        # })
 
         # ── 3d. Exit when MTM drops below lock floor ──────────────────────
         if total_mtm < current_lock_floor:
@@ -2701,11 +2703,11 @@ def square_off_trade(
         trade_event_print(f'[SQUARE OFF] trade={t_id} marked SquaredOff')
         return True
 
-    print(
-        f'[SQUARE OFF] trade={t_id} not marked SquaredOff '
-        f'pending_exit_legs={len(pending_legs)} '
-        f'remaining_history_open_legs={len(remaining_open_history)}'
-    )
+    # print(
+        # f'[SQUARE OFF] trade={t_id} not marked SquaredOff '
+        # f'pending_exit_legs={len(pending_legs)} '
+        # f'remaining_history_open_legs={len(remaining_open_history)}'
+    # )
     return False
 
 
@@ -2942,33 +2944,34 @@ def process_tick(
                                         overall_tgt_done=ort_done)
 
             if SHOW_PRINT_STATEMENT:
-                print('[OVERALL CHECK]', {
-                    'mode':           ctx.activation_mode,
-                    'trade_id':       trade_id,
-                    'timestamp':      ctx.now_ts,
-                    'current_mtm':    round(current_mtm, 2),
-                    'overall_sl':     eff_sl,
-                    'overall_target': eff_tgt,
-                    'dynamic_sl':     dyn_sl,
-                })
-                print('[OVERALL SL DEBUG]', {
-                    'mode': ctx.activation_mode,
-                    'trade_id': trade_id,
-                    'timestamp': ctx.now_ts,
-                    'current_mtm': round(current_mtm, 2),
-                    'base_overall_sl': round(safe_float(parse_overall_sl(strategy_cfg)[1]), 2),
-                    'reentry_done': ore_done,
-                    'cycle_number': ore_done + 1,
-                    'cycle_overall_sl': round(eff_sl, 2),
-                    'dynamic_sl_threshold': round(safe_float(dyn_sl), 2),
-                    'checked_stoploss': round(safe_float(dyn_sl or eff_sl), 2),
-                    'would_hit_cycle_sl': bool(eff_sl > 0 and current_mtm <= -eff_sl),
-                    'would_hit_dynamic_sl': bool(dyn_sl > 0 and current_mtm <= -dyn_sl),
-                    'skip_same_tick_overall': skip_same_tick_overall,
-                    'last_overall_event_at': last_overall_event_at,
-                    'last_overall_event_reason': last_overall_event_reason,
-                })
+                # print('[OVERALL CHECK]', {
+                    # 'mode':           ctx.activation_mode,
+                    # 'trade_id':       trade_id,
+                    # 'timestamp':      ctx.now_ts,
+                    # 'current_mtm':    round(current_mtm, 2),
+                    # 'overall_sl':     eff_sl,
+                    # 'overall_target': eff_tgt,
+                    # 'dynamic_sl':     dyn_sl,
+                # })
+                # print('[OVERALL SL DEBUG]', {
+                    # 'mode': ctx.activation_mode,
+                    # 'trade_id': trade_id,
+                    # 'timestamp': ctx.now_ts,
+                    # 'current_mtm': round(current_mtm, 2),
+                    # 'base_overall_sl': round(safe_float(parse_overall_sl(strategy_cfg)[1]), 2),
+                    # 'reentry_done': ore_done,
+                    # 'cycle_number': ore_done + 1,
+                    # 'cycle_overall_sl': round(eff_sl, 2),
+                    # 'dynamic_sl_threshold': round(safe_float(dyn_sl), 2),
+                    # 'checked_stoploss': round(safe_float(dyn_sl or eff_sl), 2),
+                    # 'would_hit_cycle_sl': bool(eff_sl > 0 and current_mtm <= -eff_sl),
+                    # 'would_hit_dynamic_sl': bool(dyn_sl > 0 and current_mtm <= -dyn_sl),
+                    # 'skip_same_tick_overall': skip_same_tick_overall,
+                    # 'last_overall_event_at': last_overall_event_at,
+                    # 'last_overall_event_reason': last_overall_event_reason,
+                # })
 
+                pass
             if skip_same_tick_overall:
                 ctx.actions_taken.append(
                     f'{trade_id}: skipped same-tick overall recheck after {last_overall_event_reason}'
@@ -3025,18 +3028,18 @@ def process_tick(
                         }},
                     )
                     refreshed_trade = ctx.db._db[COL_ALGO_TRADES].find_one({'_id': trade_id}) or trade
-                    print('[OVERALL REENTRY PREPARE]', {
-                        'mode': ctx.activation_mode,
-                        'trade_id': trade_id,
-                        'reason': 'overall_sl',
-                        'timestamp': ctx.now_ts,
-                        'base_overall_sl': round(safe_float(parse_overall_sl(strategy_cfg)[1]), 2),
-                        'updated_reentry_done': ore_done + 1,
-                        'updated_cycle_number': ore_done + 2,
-                        'updated_overall_sl': round(safe_float(next_cycle_sl), 2),
-                        'current_overall_sl_threshold': round(safe_float((refreshed_trade or {}).get('current_overall_sl_threshold')), 2),
-                        'reentry_type': ore_type,
-                    })
+                    # print('[OVERALL REENTRY PREPARE]', {
+                        # 'mode': ctx.activation_mode,
+                        # 'trade_id': trade_id,
+                        # 'reason': 'overall_sl',
+                        # 'timestamp': ctx.now_ts,
+                        # 'base_overall_sl': round(safe_float(parse_overall_sl(strategy_cfg)[1]), 2),
+                        # 'updated_reentry_done': ore_done + 1,
+                        # 'updated_cycle_number': ore_done + 2,
+                        # 'updated_overall_sl': round(safe_float(next_cycle_sl), 2),
+                        # 'current_overall_sl_threshold': round(safe_float((refreshed_trade or {}).get('current_overall_sl_threshold')), 2),
+                        # 'reentry_type': ore_type,
+                    # })
                     new_ids = requeue_all_legs_for_overall_reentry(
                         ctx.db, refreshed_trade, trade_id, strategy_cfg, ctx.now_ts,
                         reentry_type=ore_type,
@@ -3044,18 +3047,18 @@ def process_tick(
                     if new_ids:
                         refreshed_trade = ctx.db._db[COL_ALGO_TRADES].find_one({'_id': trade_id}) or refreshed_trade
                         immediate_entries = process_pending_entries(ctx, [refreshed_trade])
-                        print('[OVERALL REENTRY ENTRY CHECK]', {
-                            'mode': ctx.activation_mode,
-                            'trade_id': trade_id,
-                            'reason': 'overall_sl',
-                            'timestamp': ctx.now_ts,
-                            'queued_leg_ids': new_ids,
-                            'immediate_entries': len(immediate_entries),
-                            'entry_condition': 'same_tick_process_pending_entries',
-                            'updated_overall_sl': round(safe_float(next_cycle_sl), 2),
-                            'current_overall_sl_threshold': round(safe_float((refreshed_trade or {}).get('current_overall_sl_threshold')), 2),
-                            'check_message': 'reentry uses updated overall SL before immediate entry attempt',
-                        })
+                        # print('[OVERALL REENTRY ENTRY CHECK]', {
+                            # 'mode': ctx.activation_mode,
+                            # 'trade_id': trade_id,
+                            # 'reason': 'overall_sl',
+                            # 'timestamp': ctx.now_ts,
+                            # 'queued_leg_ids': new_ids,
+                            # 'immediate_entries': len(immediate_entries),
+                            # 'entry_condition': 'same_tick_process_pending_entries',
+                            # 'updated_overall_sl': round(safe_float(next_cycle_sl), 2),
+                            # 'current_overall_sl_threshold': round(safe_float((refreshed_trade or {}).get('current_overall_sl_threshold')), 2),
+                            # 'check_message': 'reentry uses updated overall SL before immediate entry attempt',
+                        # })
                         ctx.db._db[COL_ALGO_TRADES].update_one(
                             {'_id': trade_id},
                             {'$set': {'last_overall_event_at': ctx.now_ts, 'last_overall_event_reason': 'overall_sl'}},
@@ -3093,18 +3096,18 @@ def process_tick(
                         }},
                     )
                     refreshed_trade = ctx.db._db[COL_ALGO_TRADES].find_one({'_id': trade_id}) or trade
-                    print('[OVERALL REENTRY PREPARE]', {
-                        'mode': ctx.activation_mode,
-                        'trade_id': trade_id,
-                        'reason': 'overall_target',
-                        'timestamp': ctx.now_ts,
-                        'base_overall_sl': round(safe_float(parse_overall_sl(strategy_cfg)[1]), 2),
-                        'updated_reentry_done': ort_done + 1,
-                        'updated_cycle_number': ort_done + 2,
-                        'updated_overall_sl': round(safe_float(reset_sl_threshold), 2),
-                        'current_overall_sl_threshold': round(safe_float((refreshed_trade or {}).get('current_overall_sl_threshold')), 2),
-                        'reentry_type': ort_type,
-                    })
+                    # print('[OVERALL REENTRY PREPARE]', {
+                        # 'mode': ctx.activation_mode,
+                        # 'trade_id': trade_id,
+                        # 'reason': 'overall_target',
+                        # 'timestamp': ctx.now_ts,
+                        # 'base_overall_sl': round(safe_float(parse_overall_sl(strategy_cfg)[1]), 2),
+                        # 'updated_reentry_done': ort_done + 1,
+                        # 'updated_cycle_number': ort_done + 2,
+                        # 'updated_overall_sl': round(safe_float(reset_sl_threshold), 2),
+                        # 'current_overall_sl_threshold': round(safe_float((refreshed_trade or {}).get('current_overall_sl_threshold')), 2),
+                        # 'reentry_type': ort_type,
+                    # })
                     new_ids = requeue_all_legs_for_overall_reentry(
                         ctx.db, refreshed_trade, trade_id, strategy_cfg, ctx.now_ts,
                         reentry_type=ort_type,
@@ -3112,18 +3115,18 @@ def process_tick(
                     if new_ids:
                         refreshed_trade = ctx.db._db[COL_ALGO_TRADES].find_one({'_id': trade_id}) or refreshed_trade
                         immediate_entries = process_pending_entries(ctx, [refreshed_trade])
-                        print('[OVERALL REENTRY ENTRY CHECK]', {
-                            'mode': ctx.activation_mode,
-                            'trade_id': trade_id,
-                            'reason': 'overall_target',
-                            'timestamp': ctx.now_ts,
-                            'queued_leg_ids': new_ids,
-                            'immediate_entries': len(immediate_entries),
-                            'entry_condition': 'same_tick_process_pending_entries',
-                            'updated_overall_sl': round(safe_float(reset_sl_threshold), 2),
-                            'current_overall_sl_threshold': round(safe_float((refreshed_trade or {}).get('current_overall_sl_threshold')), 2),
-                            'check_message': 'reentry uses updated overall SL before immediate entry attempt',
-                        })
+                        # print('[OVERALL REENTRY ENTRY CHECK]', {
+                            # 'mode': ctx.activation_mode,
+                            # 'trade_id': trade_id,
+                            # 'reason': 'overall_target',
+                            # 'timestamp': ctx.now_ts,
+                            # 'queued_leg_ids': new_ids,
+                            # 'immediate_entries': len(immediate_entries),
+                            # 'entry_condition': 'same_tick_process_pending_entries',
+                            # 'updated_overall_sl': round(safe_float(reset_sl_threshold), 2),
+                            # 'current_overall_sl_threshold': round(safe_float((refreshed_trade or {}).get('current_overall_sl_threshold')), 2),
+                            # 'check_message': 'reentry uses updated overall SL before immediate entry attempt',
+                        # })
                         ctx.db._db[COL_ALGO_TRADES].update_one(
                             {'_id': trade_id},
                             {'$set': {'last_overall_event_at': ctx.now_ts, 'last_overall_event_reason': 'overall_target'}},
@@ -3233,15 +3236,15 @@ def resolve_pending_leg_entry(
     option_type = str(leg.get('option') or leg_cfg.get('OptionType') or 'CE')
     sell_pos    = is_sell(str(leg.get('position') or leg_cfg.get('Position') or ''))
 
-    print(
-        f'[ENTRY CHECK] trade_id={trade_id} '
-        f'leg_id={leg_id or "-"} '
-        f'mode={ctx.activation_mode} '
-        f'now_ts={ctx.now_ts} '
-        f'underlying={underlying or "-"} '
-        f'option_type={option_type or "-"} '
-        f'leg_index={leg_index}'
-    )
+    # print(
+        # f'[ENTRY CHECK] trade_id={trade_id} '
+        # f'leg_id={leg_id or "-"} '
+        # f'mode={ctx.activation_mode} '
+        # f'now_ts={ctx.now_ts} '
+        # f'underlying={underlying or "-"} '
+        # f'option_type={option_type or "-"} '
+        # f'leg_index={leg_index}'
+    # )
 
     # 1. Entry time gate
     _entry_time_raw = str(
@@ -3251,13 +3254,13 @@ def resolve_pending_leg_entry(
     ).strip()
     entry_time = _entry_time_raw[11:16] if len(_entry_time_raw) >= 16 else _entry_time_raw[:5]
     if entry_time and ctx.now_ts[11:16] < entry_time:
-        print(
-            f'[ENTRY SKIP] trade_id={trade_id} '
-            f'leg_id={leg_id or "-"} '
-            f'reason=too_early '
-            f'entry_time={entry_time} '
-            f'current_time={ctx.now_ts[11:16]}'
-        )
+        # print(
+            # f'[ENTRY SKIP] trade_id={trade_id} '
+            # f'leg_id={leg_id or "-"} '
+            # f'reason=too_early '
+            # f'entry_time={entry_time} '
+            # f'current_time={ctx.now_ts[11:16]}'
+        # )
         return {
             '__skip__': True,
             'reason': 'too_early',
@@ -3268,13 +3271,13 @@ def resolve_pending_leg_entry(
     # 2. Resolve expiry
     expiry = resolve_leg_expiry(ctx.db, leg_cfg, underlying, ctx.now_ts, ctx.market_cache)
     if not expiry:
-        print(
-            f'[ENTRY SKIP] trade_id={trade_id} '
-            f'leg_id={leg_id or "-"} '
-            f'reason=expiry_missing '
-            f'underlying={underlying or "-"} '
-            f'now_ts={ctx.now_ts}'
-        )
+        # print(
+            # f'[ENTRY SKIP] trade_id={trade_id} '
+            # f'leg_id={leg_id or "-"} '
+            # f'reason=expiry_missing '
+            # f'underlying={underlying or "-"} '
+            # f'now_ts={ctx.now_ts}'
+        # )
         return {
             '__skip__': True,
             'reason': 'expiry_missing',
@@ -3285,13 +3288,13 @@ def resolve_pending_leg_entry(
     # 3. Resolve spot & strike
     spot = get_spot_at_time(ctx.db, underlying, ctx.now_ts, ctx.market_cache)
     if not spot:
-        print(
-            f'[ENTRY SKIP] trade_id={trade_id} '
-            f'leg_id={leg_id or "-"} '
-            f'reason=spot_missing '
-            f'underlying={underlying or "-"} '
-            f'expiry={expiry}'
-        )
+        # print(
+            # f'[ENTRY SKIP] trade_id={trade_id} '
+            # f'leg_id={leg_id or "-"} '
+            # f'reason=spot_missing '
+            # f'underlying={underlying or "-"} '
+            # f'expiry={expiry}'
+        # )
         return {
             '__skip__': True,
             'reason': 'spot_missing',
@@ -3301,15 +3304,15 @@ def resolve_pending_leg_entry(
 
     strike = resolve_leg_strike(ctx.db, leg_cfg, underlying, expiry, option_type, spot, ctx.now_ts, ctx.market_cache)
     if not strike:
-        print(
-            f'[ENTRY SKIP] trade_id={trade_id} '
-            f'leg_id={leg_id or "-"} '
-            f'reason=strike_missing '
-            f'underlying={underlying or "-"} '
-            f'expiry={expiry} '
-            f'spot={spot} '
-            f'option_type={option_type or "-"}'
-        )
+        # print(
+            # f'[ENTRY SKIP] trade_id={trade_id} '
+            # f'leg_id={leg_id or "-"} '
+            # f'reason=strike_missing '
+            # f'underlying={underlying or "-"} '
+            # f'expiry={expiry} '
+            # f'spot={spot} '
+            # f'option_type={option_type or "-"}'
+        # )
         return {
             '__skip__': True,
             'reason': 'strike_missing',
@@ -3323,16 +3326,16 @@ def resolve_pending_leg_entry(
     )
     entry_price = resolve_chain_price(chain_doc)
     if not entry_price:
-        print(
-            f'[ENTRY SKIP] trade_id={trade_id} '
-            f'leg_id={leg_id or "-"} '
-            f'reason=chain_price_missing '
-            f'underlying={underlying or "-"} '
-            f'expiry={expiry} '
-            f'strike={strike} '
-            f'option_type={option_type or "-"} '
-            f'chain_keys={list((chain_doc or {}).keys())}'
-        )
+        # print(
+            # f'[ENTRY SKIP] trade_id={trade_id} '
+            # f'leg_id={leg_id or "-"} '
+            # f'reason=chain_price_missing '
+            # f'underlying={underlying or "-"} '
+            # f'expiry={expiry} '
+            # f'strike={strike} '
+            # f'option_type={option_type or "-"} '
+            # f'chain_keys={list((chain_doc or {}).keys())}'
+        # )
         return {
             '__skip__': True,
             'reason': 'chain_price_missing',
@@ -3351,27 +3354,27 @@ def resolve_pending_leg_entry(
         if not stored_base:
             # Arm momentum — store base price for first time
             # (return None this tick; caller will write base_price; trigger next tick)
-            print(
-                f'[ENTRY WAIT] trade_id={trade_id} '
-                f'leg_id={leg_id or "-"} '
-                f'reason=momentum_base_missing '
-                f'base_price={entry_price} '
-                f'momentum_type={momentum_type or "-"} '
-                f'momentum_value={momentum_value}'
-            )
+            # print(
+                # f'[ENTRY WAIT] trade_id={trade_id} '
+                # f'leg_id={leg_id or "-"} '
+                # f'reason=momentum_base_missing '
+                # f'base_price={entry_price} '
+                # f'momentum_type={momentum_type or "-"} '
+                # f'momentum_value={momentum_value}'
+            # )
             return {'__arm_momentum__': True, 'base_price': entry_price, 'momentum_type': momentum_type, 'momentum_value': momentum_value}
 
         target_price = stored_target or compute_momentum_target(momentum_type, stored_base, momentum_value)
         if not is_momentum_triggered(momentum_type, entry_price, target_price or 0):
-            print(
-                f'[ENTRY WAIT] trade_id={trade_id} '
-                f'leg_id={leg_id or "-"} '
-                f'reason=momentum_not_triggered '
-                f'momentum_type={momentum_type or "-"} '
-                f'base_price={stored_base} '
-                f'target_price={target_price} '
-                f'current_price={entry_price}'
-            )
+            # print(
+                # f'[ENTRY WAIT] trade_id={trade_id} '
+                # f'leg_id={leg_id or "-"} '
+                # f'reason=momentum_not_triggered '
+                # f'momentum_type={momentum_type or "-"} '
+                # f'base_price={stored_base} '
+                # f'target_price={target_price} '
+                # f'current_price={entry_price}'
+            # )
             return {
                 '__skip__': True,
                 'reason': 'momentum_not_triggered',
@@ -3385,7 +3388,7 @@ def resolve_pending_leg_entry(
     entry_iv  = safe_float((chain_doc or {}).get('iv')) or None
     entry_vix = get_vix_at_time(ctx.db, ctx.now_ts, ctx.market_cache) or None
 
-    print(f'[STRIKE CALC] leg={leg_id} type={option_type} spot={spot} strike={strike} close={entry_price} iv={entry_iv} vix={entry_vix}')
+    # print(f'[STRIKE CALC] leg={leg_id} type={option_type} spot={spot} strike={strike} close={entry_price} iv={entry_iv} vix={entry_vix}')
     log.warning(
         '[ENTRY IV/VIX] leg=%s mode=%s chain_doc_iv=%s entry_iv=%s entry_vix=%s chain_doc_keys=%s',
         leg_id, ctx.activation_mode,
@@ -3510,10 +3513,10 @@ def _store_position_history_for_entry(
         log.error('position history leg replace error trade=%s leg=%s: %s', history_doc['trade_id'], leg_id, exc)
         return False, None
 
-    print(
-        f'[POSITION HISTORY STORE] trade={history_doc["trade_id"]} '
-        f'leg={history_doc["leg_id"]} history_id={inserted_id}'
-    )
+    # print(
+        # f'[POSITION HISTORY STORE] trade={history_doc["trade_id"]} '
+        # f'leg={history_doc["leg_id"]} history_id={inserted_id}'
+    # )
     return True, inserted_id
 
 
@@ -3582,13 +3585,13 @@ def process_pending_entries(
             or trade.get('ticker')
             or ''
         )
-        print(
-            f'[ENTRY FLOW] trade_id={trade_id} '
-            f'mode={ctx.activation_mode} '
-            f'now_ts={ctx.now_ts} '
-            f'underlying={underlying or "-"} '
-            f'legs_count={len(trade.get("legs") or [])}'
-        )
+        # print(
+            # f'[ENTRY FLOW] trade_id={trade_id} '
+            # f'mode={ctx.activation_mode} '
+            # f'now_ts={ctx.now_ts} '
+            # f'underlying={underlying or "-"} '
+            # f'legs_count={len(trade.get("legs") or [])}'
+        # )
 
         # Bootstrap: queue original legs only when legs array is completely empty.
         # String IDs (history refs) count as existing — do not re-bootstrap.
@@ -3596,18 +3599,18 @@ def process_pending_entries(
             queue_original_legs_if_needed(ctx.db, trade, ctx.now_ts)
             # Reload trade to get the newly pushed legs
             trade = ctx.db._db[COL_ALGO_TRADES].find_one({'_id': trade_id}) or trade
-            print(
-                f'[ENTRY FLOW] trade_id={trade_id} '
-                f'state=legs_bootstrapped '
-                f'legs_count={len(trade.get("legs") or [])}'
-            )
+            # print(
+                # f'[ENTRY FLOW] trade_id={trade_id} '
+                # f'state=legs_bootstrapped '
+                # f'legs_count={len(trade.get("legs") or [])}'
+            # )
 
         pending_legs = get_pending_legs(trade)
-        print(
-            f'[ENTRY FLOW] trade_id={trade_id} '
-            f'state=pending_legs_loaded '
-            f'pending_count={len(pending_legs)}'
-        )
+        # print(
+            # f'[ENTRY FLOW] trade_id={trade_id} '
+            # f'state=pending_legs_loaded '
+            # f'pending_count={len(pending_legs)}'
+        # )
 
         for leg_index, leg in pending_legs:
             result = resolve_pending_leg_entry(ctx, trade, leg, leg_index)
@@ -3638,7 +3641,7 @@ def process_pending_entries(
                             f'legs.{leg_index}.momentum_reference_set_at': ctx.now_ts,
                         }},
                     )
-                    print(f'[MOMENTUM ARMED] leg={str(leg.get("id") or "")} base={result["base_price"]}')
+                    # print(f'[MOMENTUM ARMED] leg={str(leg.get("id") or "")} base={result["base_price"]}')
                 except Exception as exc:
                     log.error('momentum arm error leg=%s: %s', leg.get('id'), exc)
                 continue
@@ -3712,16 +3715,17 @@ def process_pending_entries(
                 'chain_timestamp':  entry_trade.get('chain_timestamp'),
                 'timestamp':        ctx.now_ts,
             })
-            print(f'[POSITION ENTRY] trade={trade_id} leg={leg_id} strike={entry_trade.get("strike")} price={entry_trade.get("price")} ts={ctx.now_ts}')
+            # print(f'[POSITION ENTRY] trade={trade_id} leg={leg_id} strike={entry_trade.get("strike")} price={entry_trade.get("price")} ts={ctx.now_ts}')
 
         if not any(str(item.get('trade_id') or '') == trade_id for item in entries_executed):
-            print(
-                f'[ENTRY FLOW] trade_id={trade_id} '
-                f'state=no_entries_taken '
-                f'pending_count={len(pending_legs)} '
-                f'now_ts={ctx.now_ts}'
-            )
+            # print(
+                # f'[ENTRY FLOW] trade_id={trade_id} '
+                # f'state=no_entries_taken '
+                # f'pending_count={len(pending_legs)} '
+                # f'now_ts={ctx.now_ts}'
+            # )
 
+            pass
     return entries_executed
 
 
@@ -3779,7 +3783,8 @@ def queue_leg_range_breakout_entry(db, cycle_doc: dict, now_ts: str) -> bool:
         is_lazy=False,
     )
     if queued:
-        print(f'[LEG RANGE ENTRY] trade={trade_id} leg={leg_id} pending_entry queued now_ts={now_ts}')
+        # print(f'[LEG RANGE ENTRY] trade={trade_id} leg={leg_id} pending_entry queued now_ts={now_ts}')
+        pass
     return queued
 
 
@@ -3865,14 +3870,14 @@ def resolve_broker_ltp(
                 return safe_float(broker_ltp_map[stored_tok])
             cached_ltp = _get_cached_socket_ltp(stored_tok)
             if cached_ltp > 0:
-                print('[BROKER LTP CACHE HIT]', {
-                    'token': stored_tok,
-                    'underlying': underlying,
-                    'expiry': expiry,
-                    'strike': strike,
-                    'option_type': option_type,
-                    'ltp': cached_ltp,
-                })
+                # print('[BROKER LTP CACHE HIT]', {
+                    # 'token': stored_tok,
+                    # 'underlying': underlying,
+                    # 'expiry': expiry,
+                    # 'strike': strike,
+                    # 'option_type': option_type,
+                    # 'ltp': cached_ltp,
+                # })
                 return cached_ltp
     # 2. Try composite canonical key
     composite = make_option_token(underlying, expiry, strike, option_type)
@@ -3982,15 +3987,16 @@ def process_broker_tick(
             legs.append(hdoc)
 
         if SHOW_PRINT_STATEMENT:
-            print('[BROKER LEGS RESOLVED]', {
-                'mode': ctx.activation_mode,
-                'trade_id': trade_id,
-                'timestamp': ctx.now_ts,
-                'dict_legs': len([l for l in (trade.get('legs') or []) if isinstance(l, dict)]),
-                'string_refs': len([l for l in (trade.get('legs') or []) if isinstance(l, str)]),
-                'loaded_legs': len(legs),
-                'loaded_leg_ids': [str((leg or {}).get('id') or '') for leg in legs[:10] if isinstance(leg, dict)],
-            })
+            # print('[BROKER LEGS RESOLVED]', {
+                # 'mode': ctx.activation_mode,
+                # 'trade_id': trade_id,
+                # 'timestamp': ctx.now_ts,
+                # 'dict_legs': len([l for l in (trade.get('legs') or []) if isinstance(l, dict)]),
+                # 'string_refs': len([l for l in (trade.get('legs') or []) if isinstance(l, str)]),
+                # 'loaded_legs': len(legs),
+                # 'loaded_leg_ids': [str((leg or {}).get('id') or '') for leg in legs[:10] if isinstance(leg, dict)],
+            # })
+            pass
         ltp_map: dict[str, float] = {}
         _is_live_mode = ctx.activation_mode in {'live', 'fast-forward', 'forward-test'}
         for leg in legs:
@@ -4006,11 +4012,11 @@ def process_broker_tick(
                     # In live/fast-forward: NEVER fall back to historical chain data for SL/TP checks.
                     # A stale historical price (e.g. 345.65) would immediately trigger SL and exit
                     # a position that just entered. Skip this leg until WS streams a real LTP.
-                    print(
-                        f'[LIVE LTP MISSING] leg={leg_id} token={str(leg.get("token") or "")} '
-                        f'underlying={underlying} strike={strike} option={option_type} '
-                        f'— skipping SL/TP check until live LTP arrives'
-                    )
+                    # print(
+                        # f'[LIVE LTP MISSING] leg={leg_id} token={str(leg.get("token") or "")} '
+                        # f'underlying={underlying} strike={strike} option={option_type} '
+                        # f'— skipping SL/TP check until live LTP arrives'
+                    # )
                     continue
                 chain_doc = get_chain_at_time(
                     ctx.db,
@@ -4026,28 +4032,30 @@ def process_broker_tick(
                 ltp_map[leg_id] = current_price
             else:
                 if SHOW_PRINT_STATEMENT:
-                    print('[BROKER LEG SKIP]', {
-                        'mode': ctx.activation_mode,
-                        'trade_id': trade_id,
-                        'leg_id': leg_id,
-                        'token': str(leg.get('token') or ''),
-                        'symbol': str(leg.get('symbol') or ''),
-                        'underlying': underlying,
-                        'expiry': expiry,
-                        'strike': strike,
-                        'option_type': option_type,
-                        'reason': 'ltp_missing_before_shared_tick',
-                    })
+                    # print('[BROKER LEG SKIP]', {
+                        # 'mode': ctx.activation_mode,
+                        # 'trade_id': trade_id,
+                        # 'leg_id': leg_id,
+                        # 'token': str(leg.get('token') or ''),
+                        # 'symbol': str(leg.get('symbol') or ''),
+                        # 'underlying': underlying,
+                        # 'expiry': expiry,
+                        # 'strike': strike,
+                        # 'option_type': option_type,
+                        # 'reason': 'ltp_missing_before_shared_tick',
+                    # })
 
+                    pass
         if SHOW_PRINT_STATEMENT:
-            print('[BROKER SHARED TICK]', {
-                'mode': ctx.activation_mode,
-                'trade_id': trade_id,
-                'timestamp': ctx.now_ts,
-                'legs': len(legs),
-                'ltp_map_size': len(ltp_map),
-                'uses_shared_backtest_tick': True,
-            })
+            # print('[BROKER SHARED TICK]', {
+                # 'mode': ctx.activation_mode,
+                # 'trade_id': trade_id,
+                # 'timestamp': ctx.now_ts,
+                # 'legs': len(legs),
+                # 'ltp_map_size': len(ltp_map),
+                # 'uses_shared_backtest_tick': True,
+            # })
+            pass
         tick_result = _process_backtest_trade_tick(
             db=ctx.db,
             trade=trade,

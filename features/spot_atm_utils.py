@@ -23,7 +23,7 @@ log = logging.getLogger(__name__)
 
 def _trace_stdout(message: str) -> None:
     """Print live option-chain traces immediately to the Python terminal."""
-    print(message, flush=True)
+    # print(message, flush=True)
 
 OPTION_CHAIN_COLLECTION = 'option_chain_historical_data'
 INDEX_SPOT_COLLECTION = 'option_chain_index_spot'

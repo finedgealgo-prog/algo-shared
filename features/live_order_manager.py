@@ -713,22 +713,23 @@ def cancel_open_exit_orders_for_leg(
                 _remote_cancel_broker_order(trade.get('broker'), variety=_VARIETY_REGULAR, order_id=order_id)
             _update_broker_order_status(db, order_id, _ORDER_STATUS_CANCELLED)
             cancelled += 1
-            print(
-                f'[LIVE EXIT ORDER CANCEL] trade={trade_id} leg={leg_id} '
-                f'order={order_id} exit_reason={exit_reason} order_type={order_type} '
-                f'keep_reason={keep_reason or "-"} cancel_reason={cancel_reason or "-"}'
-            )
+            # print(
+                # f'[LIVE EXIT ORDER CANCEL] trade={trade_id} leg={leg_id} '
+                # f'order={order_id} exit_reason={exit_reason} order_type={order_type} '
+                # f'keep_reason={keep_reason or "-"} cancel_reason={cancel_reason or "-"}'
+            # )
         except Exception as exc:
             log.warning(
                 '[LIVE EXIT ORDER CANCEL] trade=%s leg=%s order=%s exit_reason=%s cancel_reason=%s: %s',
                 trade_id, leg_id, order_id, exit_reason, cancel_reason or '-', exc,
             )
     if cancelled:
-        print(
-            f'[LIVE EXIT ORDER CANCEL] trade={trade_id} leg={leg_id} '
-            f'cancelled={cancelled} keep_reason={keep_reason or "-"} '
-            f'cancel_reason={cancel_reason or "-"}'
-        )
+        # print(
+            # f'[LIVE EXIT ORDER CANCEL] trade={trade_id} leg={leg_id} '
+            # f'cancelled={cancelled} keep_reason={keep_reason or "-"} '
+            # f'cancel_reason={cancel_reason or "-"}'
+        # )
+        pass
     return cancelled
 
 
@@ -740,7 +741,7 @@ def modify_broker_sl_order(db, trade_id: str, leg_id: str, new_sl: float) -> Non
     try:
         sl_order_id = _get_sl_order_id(trade_id, leg_id)
         if not sl_order_id:
-            print(f'[BROKER SL MODIFY SKIP] trade={trade_id} leg={leg_id} reason=not_in_sl_registry')
+            # print(f'[BROKER SL MODIFY SKIP] trade={trade_id} leg={leg_id} reason=not_in_sl_registry')
             return
 
         # Double-check: verify the SL order is still open in broker_orders before modifying
@@ -749,10 +750,10 @@ def modify_broker_sl_order(db, trade_id: str, leg_id: str, new_sl: float) -> Non
             {'_id': 1, 'trigger_price': 1, 'exchange': 1, 'symbol': 1, 'quantity': 1},
         )
         if not existing_order:
-            print(
-                f'[BROKER SL MODIFY SKIP] trade={trade_id} leg={leg_id} '
-                f'order={sl_order_id} reason=order_not_open_in_broker_orders'
-            )
+            # print(
+                # f'[BROKER SL MODIFY SKIP] trade={trade_id} leg={leg_id} '
+                # f'order={sl_order_id} reason=order_not_open_in_broker_orders'
+            # )
             _deregister_sl_order(trade_id, leg_id)
             return
 
@@ -774,7 +775,7 @@ def modify_broker_sl_order(db, trade_id: str, leg_id: str, new_sl: float) -> Non
 
         broker = get_broker_for_trade(db, trade)
         if not broker:
-            print(f'[BROKER SL MODIFY SKIP] trade={trade_id} leg={leg_id} order={sl_order_id} reason=no_broker')
+            # print(f'[BROKER SL MODIFY SKIP] trade={trade_id} leg={leg_id} order={sl_order_id} reason=no_broker')
             return
 
         old_trigger = _safe_float((existing_order or {}).get('trigger_price'))
@@ -796,24 +797,24 @@ def modify_broker_sl_order(db, trade_id: str, leg_id: str, new_sl: float) -> Non
             ).strip().upper()
 
         if not _tsym:
-            print(
-                f'[BROKER SL MODIFY SKIP] trade={trade_id} leg={leg_id} '
-                f'order={sl_order_id} reason=symbol_not_found_anywhere'
-            )
+            # print(
+                # f'[BROKER SL MODIFY SKIP] trade={trade_id} leg={leg_id} '
+                # f'order={sl_order_id} reason=symbol_not_found_anywhere'
+            # )
             return
 
         if abs(new_sl_ticked - old_trigger) < 0.05:
-            print(
-                f'[BROKER SL MODIFY SKIP] trade={trade_id} leg={leg_id} '
-                f'order={sl_order_id} reason=trigger_unchanged old={old_trigger} new={new_sl_ticked}'
-            )
+            # print(
+                # f'[BROKER SL MODIFY SKIP] trade={trade_id} leg={leg_id} '
+                # f'order={sl_order_id} reason=trigger_unchanged old={old_trigger} new={new_sl_ticked}'
+            # )
             return
 
-        print(
-            f'[BROKER SL MODIFY ATTEMPT] trade={trade_id} leg={leg_id} '
-            f'order={sl_order_id} exch={_exch} tsym={_tsym} '
-            f'old_trigger={old_trigger} new_trigger={new_sl_ticked} new_limit={new_limit_price}'
-        )
+        # print(
+            # f'[BROKER SL MODIFY ATTEMPT] trade={trade_id} leg={leg_id} '
+            # f'order={sl_order_id} exch={_exch} tsym={_tsym} '
+            # f'old_trigger={old_trigger} new_trigger={new_sl_ticked} new_limit={new_limit_price}'
+        # )
         _qty = int((existing_order or {}).get('quantity') or leg.get('quantity') or (_hist or {}).get('quantity') or 0)
         modify_response = _remote_modify_broker_order(
             trade.get('broker'),
@@ -826,11 +827,11 @@ def modify_broker_sl_order(db, trade_id: str, leg_id: str, new_sl: float) -> Non
             quantity=_qty,
         )
         now_ts = datetime.now().strftime('%Y-%m-%dT%H:%M:%S')
-        print(
-            f'[BROKER SL MODIFY SUCCESS] trade={trade_id} leg={leg_id} '
-            f'order={sl_order_id} response={modify_response} '
-            f'new_trigger={new_sl_ticked} new_limit={new_limit_price} ts={now_ts}'
-        )
+        # print(
+            # f'[BROKER SL MODIFY SUCCESS] trade={trade_id} leg={leg_id} '
+            # f'order={sl_order_id} response={modify_response} '
+            # f'new_trigger={new_sl_ticked} new_limit={new_limit_price} ts={now_ts}'
+        # )
         # Update broker_orders with new trigger so the record reflects what was sent
         try:
             db._db[_BROKER_ORDERS_COL].update_one(
@@ -864,7 +865,7 @@ def modify_broker_sl_order(db, trade_id: str, leg_id: str, new_sl: float) -> Non
                 trade_id, leg_id, _sync_exc,
             )
     except Exception as exc:
-        print(f'[BROKER SL MODIFY ERROR] trade={trade_id} leg={leg_id} new_sl={new_sl} error={exc}')
+        # print(f'[BROKER SL MODIFY ERROR] trade={trade_id} leg={leg_id} new_sl={new_sl} error={exc}')
         log.warning('[BROKER SL MODIFY ERROR] trade=%s leg=%s new_sl=%s: %s', trade_id, leg_id, new_sl, exc)
 
 
@@ -895,7 +896,7 @@ def _persist_protection_order_refs(
             array_filters=[{'elem.id': leg_id}],
         )
     if set_fields_hist:
-        print(f'[HIST_UPDATE][ENTRY_FILL] trade={trade_id} leg={leg_id} data={set_fields_hist}')
+        # print(f'[HIST_UPDATE][ENTRY_FILL] trade={trade_id} leg={leg_id} data={set_fields_hist}')
         db._db['algo_trade_positions_history'].update_one(
             {'trade_id': trade_id, 'leg_id': leg_id},
             {'$set': set_fields_hist},
@@ -939,17 +940,17 @@ def _recalc_sl_for_actual_fill(db, trade_id: str, leg_id: str, actual_fill: floa
             {'_id': trade_id, 'legs.id': leg_id},
             {'$set': {'legs.$.current_sl_price': new_sl, 'legs.$.initial_sl_value': new_sl}},
         )
-        print(f'[HIST_UPDATE][SL_RECALC] trade={trade_id} leg={leg_id} data={{"current_sl_price": {new_sl}, "initial_sl_value": {new_sl}}}')
+        # print(f'[HIST_UPDATE][SL_RECALC] trade={trade_id} leg={leg_id} data={{"current_sl_price": {new_sl}, "initial_sl_value": {new_sl}}}')
         db._db['algo_trade_positions_history'].update_one(
             {'trade_id': trade_id, 'leg_id': leg_id, 'exit_trade': None},
             {'$set': {'current_sl_price': new_sl, 'initial_sl_value': new_sl}},
         )
         # Modify broker SL order to match actual fill basis
         modify_broker_sl_order(db, trade_id, leg_id, new_sl)
-        print(
-            f'[SL RECALC] trade={trade_id} leg={leg_id} '
-            f'fill={actual_fill} old_sl={current_sl} new_sl={new_sl}'
-        )
+        # print(
+            # f'[SL RECALC] trade={trade_id} leg={leg_id} '
+            # f'fill={actual_fill} old_sl={current_sl} new_sl={new_sl}'
+        # )
     except Exception as exc:
         log.warning('[SL RECALC ERROR] trade=%s leg=%s: %s', trade_id, leg_id, exc)
 
@@ -1013,12 +1014,12 @@ def _sync_leg_feature_entry_price(
             'updated_at':  now_ts,
         }},
     )
-    print(
-        f'[FEATURE STATUS SYNCED] trade={trade_id} leg={leg_id} '
-        f'entry_price={entry_price} sl_trigger={sl_price} '
-        f'sl_order_price={sl_order_price if sl_order_price > 0 else sl_price} '
-        f'tp_trigger={tp_price}'
-    )
+    # print(
+        # f'[FEATURE STATUS SYNCED] trade={trade_id} leg={leg_id} '
+        # f'entry_price={entry_price} sl_trigger={sl_price} '
+        # f'sl_order_price={sl_order_price if sl_order_price > 0 else sl_price} '
+        # f'tp_trigger={tp_price}'
+    # )
 
 
 def _sync_leg_entry_feature_from_positions_history(
@@ -1049,10 +1050,10 @@ def _sync_leg_entry_feature_from_positions_history(
         {'trade_id': trade_id, 'leg_id': leg_id, 'feature': 'leg_entry'},
         {'$set': {'entry_price': entry_price, 'updated_at': now_ts}},
     )
-    print(
-        f'[LEG ENTRY SYNC] trade={trade_id} leg={leg_id} '
-        f'entry_price(history)={entry_price}'
-    )
+    # print(
+        # f'[LEG ENTRY SYNC] trade={trade_id} leg={leg_id} '
+        # f'entry_price(history)={entry_price}'
+    # )
     return entry_price
 
 
@@ -1101,14 +1102,14 @@ def _confirm_and_sync_fill_price(
     db_price = _safe_float((doc.get('entry_trade') or {}).get('price') if doc else None)
 
     if db_price > 0 and db_price == fill_price:
-        print(f'[PRICE VERIFIED] order={order_id} db={db_price} == broker={fill_price} ✓')
+        # print(f'[PRICE VERIFIED] order={order_id} db={db_price} == broker={fill_price} ✓')
         return fill_price
 
     # Mismatch or db_price=0: re-fetch actual avg_price from broker
-    print(
-        f'[PRICE MISMATCH] order={order_id} db={db_price} broker={fill_price} '
-        f'— re-fetching from broker'
-    )
+    # print(
+        # f'[PRICE MISMATCH] order={order_id} db={db_price} broker={fill_price} '
+        # f'— re-fetching from broker'
+    # )
     trade_doc  = trades_col.find_one({'_id': trade_id}) or {}
     fetched    = _fetch_broker_avg_price(db, trade_doc, order_id)
 
@@ -1129,7 +1130,7 @@ def _confirm_and_sync_fill_price(
             array_filters=[{'elem.id': leg_id}],
         )
         _sync_leg_entry_feature_from_positions_history(db, trade_id, leg_id)
-        print(f'[PRICE SYNCED] order={order_id} synced={fetched} from broker')
+        # print(f'[PRICE SYNCED] order={order_id} synced={fetched} from broker')
         return fetched
 
     return db_price if db_price > 0 else fill_price
@@ -1162,10 +1163,10 @@ def _place_initial_protection_orders(
     # option can only watch that option's own LTP, never the index spot. Those
     # legs are monitored purely in software (execution_socket per-tick checks).
     if is_underlying_config(sl_config):
-        print(f'[SL CALC] trade={trade_id} leg={leg_id} skip=underlying_sl_no_broker_order')
+        # print(f'[SL CALC] trade={trade_id} leg={leg_id} skip=underlying_sl_no_broker_order')
         sl_config = {}
     if is_underlying_config(tp_config):
-        print(f'[SL CALC] trade={trade_id} leg={leg_id} skip=underlying_tp_no_broker_order')
+        # print(f'[SL CALC] trade={trade_id} leg={leg_id} skip=underlying_tp_no_broker_order')
         tp_config = {}
 
     # fill_price = verified price from algo_trade_positions_history.entry_trade.price
@@ -1173,11 +1174,11 @@ def _place_initial_protection_orders(
     sl_price = _safe_float(calc_sl_price(fill_price, is_sell, sl_config)) if sl_config else 0.0
     tp_price = _safe_float(calc_tp_price(fill_price, is_sell, tp_config)) if tp_config else 0.0
 
-    print(
-        f'[SL CALC] trade={trade_id} leg={leg_id} '
-        f'entry_price(positions_history)={fill_price} '
-        f'sl={sl_price} tp={tp_price}'
-    )
+    # print(
+        # f'[SL CALC] trade={trade_id} leg={leg_id} '
+        # f'entry_price(positions_history)={fill_price} '
+        # f'sl={sl_price} tp={tp_price}'
+    # )
 
     # Round trigger prices to NFO tick size (0.05) — FlatTrade rejects non-multiples
     # SELL position SL (trigger on price rise) → round UP; BUY position → round DOWN
@@ -1220,7 +1221,7 @@ def _place_initial_protection_orders(
                     'legs.$.initial_sl_value': sl_price,
                 }},
             )
-            print(f'[HIST_UPDATE][SL_SYNC] trade={trade_id} leg={leg_id} data={{"current_sl_price": {sl_price}, "initial_sl_value": {sl_price}}}')
+            # print(f'[HIST_UPDATE][SL_SYNC] trade={trade_id} leg={leg_id} data={{"current_sl_price": {sl_price}, "initial_sl_value": {sl_price}}}')
             db._db['algo_trade_positions_history'].update_one(
                 {'trade_id': trade_id, 'leg_id': leg_id, 'exit_trade': None},
                 {'$set': {'current_sl_price': sl_price, 'initial_sl_value': sl_price}},
@@ -1282,10 +1283,10 @@ def _place_initial_protection_orders(
             target_order_id=tgt_order_id,
             protection_orders_placed=True,
         )
-        print(
-            f'[LIVE PROTECTION ARMED] trade={trade_id} leg={leg_id} '
-            f'sl_order={sl_order_id or "-"} tgt_order={tgt_order_id or "-"}'
-        )
+        # print(
+            # f'[LIVE PROTECTION ARMED] trade={trade_id} leg={leg_id} '
+            # f'sl_order={sl_order_id or "-"} tgt_order={tgt_order_id or "-"}'
+        # )
 
 
 def _find_pending_live_leg_by_order_id(db, order_id: str) -> tuple[dict | None, dict | None]:
@@ -1433,10 +1434,11 @@ def _sync_live_exit_fill(
         from features.execution_socket import trigger_live_exit_followups
         followup_actions = trigger_live_exit_followups(db, trade_id, leg_id, exit_reason, now_ts, fill_price=fill_price)
         if followup_actions:
-            print(
-                f'[LIVE EXIT FOLLOWUP SYNC] trade={trade_id} leg={leg_id} '
-                f'reason={exit_reason} actions={followup_actions}'
-            )
+            # print(
+                # f'[LIVE EXIT FOLLOWUP SYNC] trade={trade_id} leg={leg_id} '
+                # f'reason={exit_reason} actions={followup_actions}'
+            # )
+            pass
     except Exception as exc:
         log.warning(
             '[LIVE EXIT FOLLOWUP SYNC] trade=%s leg=%s reason=%s: %s',
@@ -1447,14 +1449,14 @@ def _sync_live_exit_fill(
     # Other legs have their own independent SL/Target orders — do NOT touch them.
     _independent_reasons = ('broker_sync', 'stoploss', 'target')
     if exit_reason in _independent_reasons:
-        print(f'[BROKER EXIT SQUAREOFF SKIP] trade={trade_id} leg={leg_id} reason={exit_reason} other_legs_independent')
+        # print(f'[BROKER EXIT SQUAREOFF SKIP] trade={trade_id} leg={leg_id} reason={exit_reason} other_legs_independent')
         return
 
     # Only for explicit all-legs-exit reasons (overall_sl, exit_time, squared_off, manual)
     try:
         refreshed_trade = db._db['algo_trades'].find_one({'_id': trade_id}) or trade
         live_manual_square_off_trade(db, refreshed_trade)
-        print(f'[BROKER EXIT SQUAREOFF] trade={trade_id} leg={leg_id} reason={exit_reason}')
+        # print(f'[BROKER EXIT SQUAREOFF] trade={trade_id} leg={leg_id} reason={exit_reason}')
     except Exception as exc:
         log.error('[BROKER EXIT SQUAREOFF] trade=%s leg=%s: %s', trade_id, leg_id, exc)
 
@@ -1608,10 +1610,10 @@ def process_broker_order_update(
             mark_execute_order_dirty_from_trade_id(db, trade_id)
         except Exception:
             pass
-        print(
-            f'[ORDER FILLED][{source}] trade={trade_id} leg={leg_id} '
-            f'order_id={order_id} fill_price={fill_price} qty={fill_qty}'
-        )
+        # print(
+            # f'[ORDER FILLED][{source}] trade={trade_id} leg={leg_id} '
+            # f'order_id={order_id} fill_price={fill_price} qty={fill_qty}'
+        # )
         return True
 
     elif status in (_ORDER_STATUS_REJECTED, _ORDER_STATUS_CANCELLED):
@@ -1638,10 +1640,10 @@ def process_broker_order_update(
             mark_execute_order_dirty_from_trade_id(db, trade_id)
         except Exception:
             pass
-        print(
-            f'[ORDER {status}][{source}] trade={trade_id} leg={leg_id} '
-            f'order_id={order_id} reason={rejection_reason or "-"}'
-        )
+        # print(
+            # f'[ORDER {status}][{source}] trade={trade_id} leg={leg_id} '
+            # f'order_id={order_id} reason={rejection_reason or "-"}'
+        # )
         # SquareOffAllLegs (opt-in config) OR — unconditionally — a sibling leg of
         # this same strategy already entered and is still open: that's a partial-
         # entry failure (one leg in, one leg errored), so pause the strategy and
@@ -1879,12 +1881,12 @@ def place_live_entry_order(
     expected_option_type = _expected_leg_option_type(leg, leg_cfg)
     resolved_option_type = _extract_option_type_from_symbol(symbol)
     if expected_option_type and resolved_option_type and expected_option_type != resolved_option_type:
-        print(
-            f'[LIVE ORDER BLOCKED] trade={trade_id} leg={leg_id} '
-            f'symbol={symbol} expected_option={expected_option_type} '
-            f'resolved_option={resolved_option_type} '
-            f'reason=option_type_mismatch_before_order'
-        )
+        # print(
+            # f'[LIVE ORDER BLOCKED] trade={trade_id} leg={leg_id} '
+            # f'symbol={symbol} expected_option={expected_option_type} '
+            # f'resolved_option={resolved_option_type} '
+            # f'reason=option_type_mismatch_before_order'
+        # )
         return {
             'order_id': '',
             'order_type': _ORDER_TYPE_MARKET,
@@ -1967,10 +1969,10 @@ def place_live_entry_order(
         raw_price = walked_price * (1 + pct / 100) if is_buy_order else walked_price * (1 - pct / 100)
         limit_price = _clamp_limit_price(raw_price, is_buy_order)
         kite_order_type = _ORDER_TYPE_LIMIT
-        print(
-            f'[MPP ENTRY] symbol={symbol} ltp={ltp} qty={qty} walked_price={walked_price} '
-            f'fully_covered={fully_covered} pct={pct}% limit_price={limit_price} is_buy={is_buy_order}'
-        )
+        # print(
+            # f'[MPP ENTRY] symbol={symbol} ltp={ltp} qty={qty} walked_price={walked_price} '
+            # f'fully_covered={fully_covered} pct={pct}% limit_price={limit_price} is_buy={is_buy_order}'
+        # )
     elif order_type == _ORDER_TYPE_LIMIT:
         if trigger_buffer > 0:
             # SL-L order: trigger first, then limit fills
@@ -2015,15 +2017,15 @@ def place_live_entry_order(
             expected_option_type or resolved_option_type,
         )
         if same_option_legs:
-            print(
-                f'[LIVE ORDER BLOCKED] trade={trade_id} leg={leg_id} '
-                f'exchange={exchange} symbol={symbol} txn={txn_type} qty={qty} '
-                f'order_type={kite_order_type} limit_price={limit_price} '
-                f'trigger_price={trigger_price} expected_option={expected_option_type or "-"} '
-                f'resolved_option={resolved_option_type or "-"} '
-                f'conflicting_legs={",".join(same_option_legs)} '
-                f'reason=duplicate_option_type_before_order'
-            )
+            # print(
+                # f'[LIVE ORDER BLOCKED] trade={trade_id} leg={leg_id} '
+                # f'exchange={exchange} symbol={symbol} txn={txn_type} qty={qty} '
+                # f'order_type={kite_order_type} limit_price={limit_price} '
+                # f'trigger_price={trigger_price} expected_option={expected_option_type or "-"} '
+                # f'resolved_option={resolved_option_type or "-"} '
+                # f'conflicting_legs={",".join(same_option_legs)} '
+                # f'reason=duplicate_option_type_before_order'
+            # )
             return {
                 'order_id': '', 'order_type': kite_order_type,
                 'exchange': exchange, 'limit_price': limit_price,
@@ -2033,14 +2035,14 @@ def place_live_entry_order(
 
         if not _is_live_order_punch_enabled():
             simulated_order_id = _build_simulated_live_order_id(trade_id, leg_id, 'entry')
-            print(
-                f'[LIVE ORDER SIMULATED] trade={trade_id} leg={leg_id} '
-                f'exchange={exchange} symbol={symbol} txn={txn_type} qty={qty} '
-                f'order_type={kite_order_type} limit_price={limit_price} '
-                f'trigger_price={trigger_price} expected_option={expected_option_type or "-"} '
-                f'resolved_option={resolved_option_type or "-"} '
-                f'env=LIVE_ORDER_STATUS:false simulated_order_id={simulated_order_id}'
-            )
+            # print(
+                # f'[LIVE ORDER SIMULATED] trade={trade_id} leg={leg_id} '
+                # f'exchange={exchange} symbol={symbol} txn={txn_type} qty={qty} '
+                # f'order_type={kite_order_type} limit_price={limit_price} '
+                # f'trigger_price={trigger_price} expected_option={expected_option_type or "-"} '
+                # f'resolved_option={resolved_option_type or "-"} '
+                # f'env=LIVE_ORDER_STATUS:false simulated_order_id={simulated_order_id}'
+            # )
             return {
                 'order_id': simulated_order_id,
                 'order_type': kite_order_type,
@@ -2080,12 +2082,12 @@ def place_live_entry_order(
         order_id = result['order_id']
         _register_active_entry_order(order_id)
 
-        print(
-            f'[LIVE ORDER PLACED] trade={trade_id} leg={leg_id} '
-            f'exchange={exchange} symbol={symbol} txn={txn_type} qty={qty} '
-            f'order_type={kite_order_type} limit_price={limit_price} '
-            f'trigger_price={trigger_price} order_id={order_id}'
-        )
+        # print(
+            # f'[LIVE ORDER PLACED] trade={trade_id} leg={leg_id} '
+            # f'exchange={exchange} symbol={symbol} txn={txn_type} qty={qty} '
+            # f'order_type={kite_order_type} limit_price={limit_price} '
+            # f'trigger_price={trigger_price} order_id={order_id}'
+        # )
         _save_broker_order(
             db, trade, kite, order_id, 'entry',
             symbol, exchange, txn_type, qty,
@@ -2213,10 +2215,10 @@ def place_live_exit_order(
         raw_price = walked_price * (1 + pct / 100) if is_exit_buy else walked_price * (1 - pct / 100)
         limit_price = _clamp_limit_price(raw_price, is_exit_buy)
         kite_order_type = _ORDER_TYPE_LIMIT
-        print(
-            f'[MPP EXIT] symbol={symbol} exit_price={exit_price} qty={qty} walked_price={walked_price} '
-            f'fully_covered={fully_covered} pct={pct}% limit_price={limit_price} reason={exit_reason}'
-        )
+        # print(
+            # f'[MPP EXIT] symbol={symbol} exit_price={exit_price} qty={qty} walked_price={walked_price} '
+            # f'fully_covered={fully_covered} pct={pct}% limit_price={limit_price} reason={exit_reason}'
+        # )
     elif exit_reason == 'stoploss':
         # SL-L: already at SL price; trigger = exit_price, limit = exit_price - buffer
         if trigger_buffer > 0:
@@ -2266,13 +2268,13 @@ def place_live_exit_order(
 
         if not _is_live_order_punch_enabled():
             simulated_order_id = _build_simulated_live_order_id(trade_id, leg_id, 'exit')
-            print(
-                f'[LIVE EXIT ORDER SIMULATED] trade={trade_id} leg={leg_id} '
-                f'exchange={exchange} symbol={symbol} txn={txn_type} qty={qty} '
-                f'reason={exit_reason} order_type={kite_order_type} '
-                f'limit_price={limit_price} trigger_price={trigger_price} '
-                f'env=LIVE_ORDER_STATUS:false simulated_order_id={simulated_order_id}'
-            )
+            # print(
+                # f'[LIVE EXIT ORDER SIMULATED] trade={trade_id} leg={leg_id} '
+                # f'exchange={exchange} symbol={symbol} txn={txn_type} qty={qty} '
+                # f'reason={exit_reason} order_type={kite_order_type} '
+                # f'limit_price={limit_price} trigger_price={trigger_price} '
+                # f'env=LIVE_ORDER_STATUS:false simulated_order_id={simulated_order_id}'
+            # )
             return {
                 'order_id': simulated_order_id,
                 'order_type': kite_order_type,
@@ -2311,12 +2313,12 @@ def place_live_exit_order(
         order_id = result['order_id']
         _register_active_exit_order(order_id)
 
-        print(
-            f'[LIVE EXIT ORDER] trade={trade_id} leg={leg_id} '
-            f'exchange={exchange} symbol={symbol} txn={txn_type} qty={qty} '
-            f'reason={exit_reason} order_type={kite_order_type} '
-            f'limit_price={limit_price} order_id={order_id}'
-        )
+        # print(
+            # f'[LIVE EXIT ORDER] trade={trade_id} leg={leg_id} '
+            # f'exchange={exchange} symbol={symbol} txn={txn_type} qty={qty} '
+            # f'reason={exit_reason} order_type={kite_order_type} '
+            # f'limit_price={limit_price} order_id={order_id}'
+        # )
         _save_broker_order(
             db, trade, kite, order_id, 'exit',
             symbol, exchange, txn_type, qty,
@@ -2371,7 +2373,7 @@ def _register_sl_order(trade_id: str, leg_id: str, order_id: str) -> None:
         key = f'{trade_id}:{leg_id}'
         with _sl_order_registry_lock:
             _sl_order_registry[key] = order_id
-        print(f'[SL ORDER REGISTERED] trade={trade_id} leg={leg_id} order={order_id}')
+        # print(f'[SL ORDER REGISTERED] trade={trade_id} leg={leg_id} order={order_id}')
 
 
 def _deregister_sl_order(trade_id: str, leg_id: str) -> None:
@@ -2423,7 +2425,7 @@ def restore_sl_order_registry(db) -> None:
                 entry_loaded += 1
     except Exception as exc:
         log.warning('[REGISTRY RESTORE ERROR] %s', exc)
-    print(f'[REGISTRY RESTORED] sl_orders={sl_loaded} pending_entries={entry_loaded}')
+    # print(f'[REGISTRY RESTORED] sl_orders={sl_loaded} pending_entries={entry_loaded}')
 
 
 def has_pending_entry_orders() -> bool:
@@ -2586,11 +2588,11 @@ def sync_open_leg_positions(db) -> int:
                     '[POSITION SYNC] External close: trade=%s leg=%s symbol=%s qty_expected=%d exit_price=%s reason=%s → closing leg',
                     trade_id, leg_id, symbol, expected_abs, sync_exit_price or 'unknown', sync_exit_reason,
                 )
-                print(
-                    f'[POSITION SYNC] External close detected: '
-                    f'trade={trade_id} leg={leg_id} symbol={symbol} '
-                    f'exit_price={sync_exit_price or "unknown"} reason={sync_exit_reason} → auto-closing'
-                )
+                # print(
+                    # f'[POSITION SYNC] External close detected: '
+                    # f'trade={trade_id} leg={leg_id} symbol={symbol} '
+                    # f'exit_price={sync_exit_price or "unknown"} reason={sync_exit_reason} → auto-closing'
+                # )
                 try:
                     _sync_live_exit_fill(db, trade_id, leg_id, sync_exit_reason, sync_exit_price)
                     closed += 1
@@ -2666,10 +2668,10 @@ def poll_pending_order_fills(db) -> int:
             kite_order  = next((o for o in orders_list if str(o.get('order_id') or '') == order_id), None)
 
             if not kite_order:
-                print(
-                    f'[ORDER POLL] order_id={order_id} trade={trade_id} leg={leg_id} '
-                    f'NOT FOUND in broker order book (total_orders={len(orders_list)})'
-                )
+                # print(
+                    # f'[ORDER POLL] order_id={order_id} trade={trade_id} leg={leg_id} '
+                    # f'NOT FOUND in broker order book (total_orders={len(orders_list)})'
+                # )
                 continue
 
             status     = str(kite_order.get('status') or '').upper()
@@ -2677,14 +2679,14 @@ def poll_pending_order_fills(db) -> int:
             fill_qty   = int(kite_order.get('filled_quantity') or 0)
 
             # ── Debug: print raw broker response for every pending order ─────
-            print(
-                f'[ORDER POLL SYNC] order_id={order_id} trade={trade_id} leg={leg_id} '
-                f'broker_status={status} avg_price={fill_price} '
-                f'filled_qty={fill_qty} '
-                f'raw_avgprc={kite_order.get("average_price")} '
-                f'raw_price={kite_order.get("price")} '
-                f'raw_status={kite_order.get("status")}'
-            )
+            # print(
+                # f'[ORDER POLL SYNC] order_id={order_id} trade={trade_id} leg={leg_id} '
+                # f'broker_status={status} avg_price={fill_price} '
+                # f'filled_qty={fill_qty} '
+                # f'raw_avgprc={kite_order.get("average_price")} '
+                # f'raw_price={kite_order.get("price")} '
+                # f'raw_status={kite_order.get("status")}'
+            # )
 
             if status == _ORDER_STATUS_TRIGGER_PENDING:
                 # SL order waiting for trigger — do not modify or convert
@@ -2714,10 +2716,10 @@ def poll_pending_order_fills(db) -> int:
                     if bool(exec_base.get('MarginAutoSquareOff', False)):
                         kite_sq = get_broker_for_trade(db, trade)
                         if kite_sq:
-                            print(
-                                f'[MARGIN AUTO SQUAREOFF] trade={trade_id} '
-                                f'leg={leg_id} triggering full exit'
-                            )
+                            # print(
+                                # f'[MARGIN AUTO SQUAREOFF] trade={trade_id} '
+                                # f'leg={leg_id} triggering full exit'
+                            # )
                             _margin_squareoff_trade(db, trade, kite_sq, now_ts)
 
             else:
@@ -2917,7 +2919,7 @@ def live_manual_square_off_trade(db, trade: dict) -> dict:
                            'entry_trade.rejection_reason': 'manual_square_off'}},
             )
             cancelled_entry += 1
-            print(f'[MANUAL SQ] cancelled entry order trade={trade_id} leg={leg_id} order={order_id}')
+            # print(f'[MANUAL SQ] cancelled entry order trade={trade_id} leg={leg_id} order={order_id}')
         except Exception as exc:
             log.warning('[MANUAL SQ] cancel entry order failed trade=%s leg=%s: %s', trade_id, leg_id, exc)
 
@@ -2971,10 +2973,10 @@ def live_manual_square_off_trade(db, trade: dict) -> dict:
             order_id = result['order_id']
         else:
             order_id = _build_simulated_live_order_id(trade_id, leg_id, 'manual_sq')
-        print(
-            f'[MANUAL SQ] exit placed trade={trade_id} leg={leg_id} '
-            f'symbol={symbol} txn={txn_type} qty={qty} price={exit_price} order={order_id}'
-        )
+        # print(
+            # f'[MANUAL SQ] exit placed trade={trade_id} leg={leg_id} '
+            # f'symbol={symbol} txn={txn_type} qty={qty} price={exit_price} order={order_id}'
+        # )
         exit_orders_placed += 1
 
     summary = {
@@ -2984,7 +2986,7 @@ def live_manual_square_off_trade(db, trade: dict) -> dict:
         'exit_orders_placed': exit_orders_placed,
         'timestamp': now_ts,
     }
-    print(f'[MANUAL SQ DONE] {summary}')
+    # print(f'[MANUAL SQ DONE] {summary}')
     return summary
 
 
@@ -3039,11 +3041,11 @@ def _rejection_squareoff_all(db, trade: dict, broker, _now_ts: str, rejected_leg
         if result['status'] != 'success':
             log.error('[SQUAREOFF ALL LEGS FAILED] trade=%s leg=%s symbol=%s: %s', trade_id, leg_id, symbol, result['message'])
             continue
-        print(
-            f'[SQUAREOFF ALL LEGS] trade={trade_id} rejected_leg={rejected_leg_id} '
-            f'exiting leg={leg_id} symbol={symbol} txn={txn_type} qty={qty} '
-            f'price={exit_price} order_id={result["order_id"]}'
-        )
+        # print(
+            # f'[SQUAREOFF ALL LEGS] trade={trade_id} rejected_leg={rejected_leg_id} '
+            # f'exiting leg={leg_id} symbol={symbol} txn={txn_type} qty={qty} '
+            # f'price={exit_price} order_id={result["order_id"]}'
+        # )
 
 
 def _margin_squareoff_trade(db, trade: dict, kite, _now_ts: str) -> None:
@@ -3080,11 +3082,11 @@ def _margin_squareoff_trade(db, trade: dict, kite, _now_ts: str) -> None:
         if result['status'] != 'success':
             log.error('[MARGIN SQUAREOFF FAILED] trade=%s symbol=%s: %s', trade_id, symbol, result['message'])
             continue
-        print(
-            f'[MARGIN SQUAREOFF] trade={trade_id} leg={leg_id} '
-            f'exchange={exchange} symbol={symbol} txn={txn_type} qty={qty} '
-            f'price={exit_price} product={product} order_id={result["order_id"]}'
-        )
+        # print(
+            # f'[MARGIN SQUAREOFF] trade={trade_id} leg={leg_id} '
+            # f'exchange={exchange} symbol={symbol} txn={txn_type} qty={qty} '
+            # f'price={exit_price} product={product} order_id={result["order_id"]}'
+        # )
 
 
 def _convert_to_aggressive_limit(
@@ -3120,7 +3122,7 @@ def _convert_to_aggressive_limit(
     # Step 1 — Cancel the stale pending order
     try:
         _remote_cancel_broker_order(trade.get('broker'), variety=_VARIETY_REGULAR, order_id=order_id)
-        print(f'[AGGRESSIVE LIMIT] cancelled stale order trade={trade_id} leg={leg_id} order_id={order_id}')
+        # print(f'[AGGRESSIVE LIMIT] cancelled stale order trade={trade_id} leg={leg_id} order_id={order_id}')
     except Exception as exc:
         log.warning('[AGGRESSIVE LIMIT] cancel failed order_id=%s: %s — placing fresh order anyway', order_id, exc)
 
@@ -3171,7 +3173,7 @@ def _convert_to_aggressive_limit(
                 'entry_trade.limit_price': limit_price,
                 'entry_trade.price': limit_price,
             }
-            print(f'[HIST_UPDATE][ORDER_RETRY] history_id={history_id} trade={trade_id} leg={leg_id} data={_retry_set}')
+            # print(f'[HIST_UPDATE][ORDER_RETRY] history_id={history_id} trade={trade_id} leg={leg_id} data={_retry_set}')
             db._db['algo_trade_positions_history'].update_one(
                 {'_id': history_id},
                 {'$set': _retry_set},
@@ -3191,10 +3193,10 @@ def _convert_to_aggressive_limit(
             }},
             array_filters=[{'elem.id': leg_id}],
         )
-        print(
-            f'[AGGRESSIVE LIMIT PLACED] trade={trade_id} leg={leg_id} '
-            f'exchange={exchange} symbol={symbol} txn={txn_type} bid={bid} ask={ask} '
-            f'limit_price={limit_price} new_order_id={new_order_id}'
-        )
+        # print(
+            # f'[AGGRESSIVE LIMIT PLACED] trade={trade_id} leg={leg_id} '
+            # f'exchange={exchange} symbol={symbol} txn={txn_type} bid={bid} ask={ask} '
+            # f'limit_price={limit_price} new_order_id={new_order_id}'
+        # )
     except Exception as exc:
         log.error('[AGGRESSIVE LIMIT FAILED] trade=%s leg=%s symbol=%s: %s', trade_id, leg_id, symbol, exc)

@@ -127,10 +127,10 @@ class DhanAdapter:
             'triggerPrice': round(float(trigger_price or 0), 2),
             'afterMarketOrder': False,
         }
-        print(f'[DHAN PLACE_ORDER] payload={payload}', flush=True)
+        # print(f'[DHAN PLACE_ORDER] payload={payload}', flush=True)
 
         resp = _session.post(f'{_DHAN_API_BASE}/orders', json=payload, headers=self._headers(), timeout=10)
-        print(f'[DHAN PLACE_ORDER] response status={resp.status_code} body={resp.text[:500]}', flush=True)
+        # print(f'[DHAN PLACE_ORDER] response status={resp.status_code} body={resp.text[:500]}', flush=True)
         if resp.status_code not in (200, 201):
             raise Exception(f'Dhan PlaceOrder failed: HTTP {resp.status_code} {resp.text[:300]}')
         data = resp.json() if resp.text else {}
@@ -250,15 +250,28 @@ class DhanAdapter:
         algo.trade/api.py) — this ports that same WS-first/REST-fallback depth fetch here so
         the live/webhook execution path gets it too, without touching either of those.
 
-        WS-first (dhan_ticker_manager.bid_map/ask_map/bid_qty_map/ask_qty_map — instant,
-        no REST, but only ever level-0/best price+qty, same limit the WS binary parser has
-        everywhere else in this codebase). REST fallback (/marketfeed/quote, rate-gated via
-        dhan_quote_post_blocking) for anything missing from WS — returns the full depth
-        Dhan sends (typically 5 levels each side), letting _walk_depth_for_qty walk past
-        level 0 for a quantity bigger than the top level alone holds.
+        WS-first via broker_ticker_manager (broker_gateway.py's central-tick-aware proxy —
+        NOT a direct dhan_ticker_manager import, which is never started in central-tick
+        processes like algo.trade and would leave bid_map/ask_map permanently empty there,
+        silently forcing every MPP order onto the slow REST path below on every single
+        call). Gives instant, real, live-tick best bid/ask price AND its resting quantity
+        (relayed end-to-end: dhan_ticker.py's depth parse -> ws_main.py's internal hub ->
+        CentralTickClient -> this proxy — see changed_bid_qty_map/changed_ask_qty_map) with
+        no REST round trip and no exposure to Dhan's shared 1.05s/request quote rate-gate.
+
+        Level-0 only (best price+qty, not the full 5-level book REST returns) — if that
+        alone doesn't cover the order's quantity, _walk_depth_for_qty (live_order_manager.py)
+        correctly reports fully_covered=False from real data (not a guess), same as it
+        would from a thin REST-sourced book.
+
+        REST fallback (/marketfeed/quote, rate-gated via dhan_quote_post_blocking) only for
+        symbols WS has no live tick for yet (e.g. just-subscribed, or a process not yet
+        warmed) — returns the full depth Dhan sends (typically 5 levels each side, with real
+        quantities), letting _walk_depth_for_qty walk past level 0 for a quantity bigger
+        than the top level alone holds.
         """
         from features.broker_gateway import dhan_quote_post_blocking
-        from features.dhan_ticker import dhan_ticker_manager as _dtm
+        from features.broker_gateway import broker_ticker_manager as _btm
 
         # sym_key ("EXCH:TRADINGSYMBOL") -> (security_id, exchange_segment)
         resolved: dict[str, tuple[str, str]] = {}
@@ -277,16 +290,16 @@ class DhanAdapter:
         result: dict = {}
         missing_by_segment: dict[str, list[int]] = {}
         for sym_key, (token, segment) in resolved.items():
-            ws_bid = float(_dtm.bid_map.get(token) or 0)
-            ws_ask = float(_dtm.ask_map.get(token) or 0)
+            ws_bid = float(_btm.bid_map.get(token) or 0)
+            ws_ask = float(_btm.ask_map.get(token) or 0)
             if ws_bid > 0 or ws_ask > 0:
                 result[sym_key] = {
-                    'last_price': float(_dtm.ltp_map.get(token) or 0),
+                    'last_price': float(_btm.ltp_map.get(token) or 0),
                     'upper_circuit': 0.0,
                     'lower_circuit': 0.0,
                     'depth': {
-                        'buy':  [{'price': ws_bid, 'quantity': int(_dtm.bid_qty_map.get(token) or 0)}] if ws_bid > 0 else [],
-                        'sell': [{'price': ws_ask, 'quantity': int(_dtm.ask_qty_map.get(token) or 0)}] if ws_ask > 0 else [],
+                        'buy':  [{'price': ws_bid, 'quantity': int(_btm.bid_qty_map.get(token) or 0)}] if ws_bid > 0 else [],
+                        'sell': [{'price': ws_ask, 'quantity': int(_btm.ask_qty_map.get(token) or 0)}] if ws_ask > 0 else [],
                     },
                 }
             else:

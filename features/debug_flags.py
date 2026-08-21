@@ -6,17 +6,17 @@ Set SHOW_ENTRY_LOGS = True to enable option chain / entry prints.
 
 import builtins as _builtins_df
 
-DEBUG_PRINTS = True
+DEBUG_PRINTS = False
 
 # Controls: LIVE CHAIN, LIVE SELECT, STRIKE CALC, ENTRY MISS,
 #           MOMENTUM PENDING, PENDING ENTRY, SNAPSHOT PRE-RESOLVE,
 #           LIVE OPTION SUBSCRIBE, LIVE ENTRY SNAPSHOT, ENTRY KITE TOKEN
-SHOW_ENTRY_LOGS = True
+SHOW_ENTRY_LOGS = False
 
 # Controls: BROKER TICK, BROKER GROUP, BROKER TRADE LOOP, MTM TOTAL,
 #           KITE TICK STREAM, ENTRY CHECK, ENTRY MONITOR, ENTRY SKIP,
 #           LiveEntryMonitor cache/subscribe prints
-SHOW_RUNTIME_LOGS = True
+SHOW_RUNTIME_LOGS = False
 
 # Suppressed for one tick cycle when all running trades are waiting for entry time.
 # Set externally by the tick dispatcher; auto-reset after each tick.
