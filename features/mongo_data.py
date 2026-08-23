@@ -361,6 +361,20 @@ class MongoData:
                 name="leg_feature_status_trade_feature_status",
                 comment=self._comment("ensure_index", collection="algo_leg_feature_status", index="leg_feature_status_trade_feature_status"),
             )
+            # Enforces at most one ACTIVE momentum_pending doc per (trade_id, leg_id).
+            # _queue_lazy_momentum_to_feature_status()'s upsert filter matches this
+            # exactly, but a plain upsert isn't safe against two concurrent callers
+            # both missing the same not-yet-inserted doc — this index makes the
+            # second insert fail with DuplicateKeyError instead of creating a
+            # duplicate "Momentum Queue" card.
+            self._db["algo_leg_feature_status"].create_index(
+                [("trade_id", ASCENDING), ("leg_id", ASCENDING), ("feature", ASCENDING)],
+                unique=True,
+                partialFilterExpression={"feature": "momentum_pending", "status": "active"},
+                background=True,
+                name="leg_feature_status_momentum_pending_active_uq",
+                comment=self._comment("ensure_index", collection="algo_leg_feature_status", index="leg_feature_status_momentum_pending_active_uq"),
+            )
             # One doc per (user_id, page_id, symbol) — re-declared here so
             # it's self-healing on every boot instead of depending on
             # whatever one-off manual step originally created it.

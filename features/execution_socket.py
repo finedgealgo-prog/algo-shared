@@ -28,6 +28,7 @@ from bson import ObjectId
 from concurrent.futures import ThreadPoolExecutor
 from fastapi import APIRouter, HTTPException, Query, WebSocket, WebSocketDisconnect
 from pymongo import DESCENDING
+from pymongo.errors import DuplicateKeyError
 
 from features.mongo_data import MongoData
 from features import auth as app_auth
@@ -1166,9 +1167,33 @@ def _build_mode_entry_order_payload(
     try:
         from features.live_order_manager import place_live_entry_order
 
-        live_order = place_live_entry_order(
-            db, trade, leg, leg_cfg, symbol, broker_quantity, entry_price
-        )
+        # Phase 2 of the async entry-processing migration — see
+        # async_live_order_manager.py's module docstring for full scope/status.
+        # Gated behind ASYNC_LIVE_ENTRY_ENABLED (default OFF): real broker order
+        # placement for real money, not yet exercised against a live Dhan account
+        # from a dev environment. Dhan-only and returns None for anything the
+        # async path doesn't (yet) cover — falls straight through to the existing,
+        # unchanged, proven sync place_live_entry_order() call below for every
+        # other case, so leaving the flag off (or a non-Dhan broker) is a no-op
+        # behavior change from before this code existed.
+        live_order = None
+        try:
+            from features.async_live_order_manager import (
+                async_live_entry_enabled,
+                place_live_entry_order_async_bridge,
+            )
+            if async_live_entry_enabled():
+                live_order = place_live_entry_order_async_bridge(
+                    trade, leg, leg_cfg, symbol, broker_quantity, entry_price
+                )
+        except Exception as exc:
+            log.debug('[ASYNC LIVE ORDER] bridge unavailable, falling back to sync: %s', exc)
+            live_order = None
+
+        if live_order is None:
+            live_order = place_live_entry_order(
+                db, trade, leg, leg_cfg, symbol, broker_quantity, entry_price
+            )
         if not live_order.get('order_id'):
             order_error = str(live_order.get('error') or 'live_order_failed')
             log.warning(
@@ -1743,12 +1768,17 @@ def _build_live_pending_entry_snapshot(
     *,
     now_ts: str,
     ) -> dict[str, Any]:
-    return resolve_pending_entry_snapshot_for_mode(
+    result = resolve_pending_entry_snapshot_for_mode(
         db,
         trade,
         leg_cfg,
         now_ts=now_ts,
     ) or {}
+    from features.delta_event import is_crypto_underlying
+    _ticker = str((trade.get('strategy') or {}).get('Ticker') or (trade.get('config') or {}).get('Ticker') or trade.get('ticker') or '')
+    if is_crypto_underlying(_ticker):
+        print(f"[CRYPTO ENTRY CHECK] snapshot trade_id={trade.get('_id')} leg_id={leg_cfg.get('id')} ticker={_ticker} option={leg_cfg.get('ContractType') or leg_cfg.get('InstrumentKind')} result={result}", flush=True)
+    return result
 
 
 def _resolve_mode_spot_doc_for_entry(
@@ -2313,7 +2343,16 @@ def _build_position_history_doc(trade: dict, leg: dict) -> dict | None:
         'lazy_leg_ref': str(leg.get('lazy_leg_ref') or ''),
         'parent_leg_id': str(leg.get('parent_leg_id') or ''),
         'reentry_type': str(leg.get('reentry_type') or ''),
-        'reentry_count_remaining': _safe_int(leg.get('reentry_count_remaining')),
+        # 'sl'/'target' — which exit condition triggered this reentry (display only).
+        'reentry_reason': str(leg.get('reentry_reason') or ''),
+        # None (not 0) for a leg that's never reentered — _reentry_budget_remaining()
+        # falls back to the leg config's full ReentryCount only when this field is
+        # None; _safe_int()'s default=0 would have permanently zeroed out reentry
+        # budget for every original leg on its very first persisted write.
+        'reentry_count_remaining': (
+            None if leg.get('reentry_count_remaining') is None
+            else _safe_int(leg.get('reentry_count_remaining'))
+        ),
         'lot_config_value': _safe_int(leg.get('lot_config_value') or 1),
         'momentum_base_price': _safe_float(leg.get('momentum_base_price')) or None,
         'momentum_target_price': _safe_float(leg.get('momentum_target_price')) or None,
@@ -2722,7 +2761,28 @@ def _resolve_quote_first_option_price(
     *,
     activation_mode: str,
     fallback_price: float = 0.0,
+    is_sell: bool | None = None,
 ) -> float:
+    # Delta Exchange (crypto) trades — checked first and separately from the Dhan
+    # branch below: _active_broker() reflects whichever NSE broker (Dhan/Kite) is
+    # currently active process-wide, unrelated to a Delta trade's own broker, so
+    # it would otherwise skip straight to the mode-based fallback below, which
+    # calls live_event.get_live_option_quote_price (a Kite REST quote call) for
+    # 'live' mode — silently wrong for a crypto symbol, always returning 0 and
+    # falling back to fallback_price (a stale price) instead of a real current one.
+    underlying = str((trade.get('config') or {}).get('Ticker') or trade.get('ticker') or '').strip().upper()
+    from features.delta_event import is_crypto_underlying
+    if is_crypto_underlying(underlying) and activation_mode in ('live', 'fast-forward', 'forward-test'):
+        try:
+            from features.delta_event import get_delta_option_quote_price
+            symbol = str(leg.get('symbol') or '').strip()
+            quote_price = _safe_float(get_delta_option_quote_price(db, trade, symbol, is_sell=is_sell))
+            if quote_price > 0:
+                return quote_price
+        except Exception:
+            pass
+        return _safe_float(fallback_price)
+
     # For Dhan broker: use REST quotes directly (WebSocket and historical data can be stale)
     try:
         from features.broker_gateway import _active_broker, get_broker_rest_quotes  # type: ignore
@@ -3171,16 +3231,27 @@ def _queue_lazy_momentum_to_feature_status(
         'triggered_at': None,
     }
     try:
-        result = feature_col.update_one(
-            {
-                'trade_id': trade_id,
-                'leg_id': queued_leg_id,
-                'feature': 'momentum_pending',
-                'status': 'active',
-            },
-            {'$setOnInsert': doc},
-            upsert=True,
-        )
+        # Same race this exact upsert+unique-index combo turned out NOT to fully
+        # close in practice (confirmed live: two calls 1 second apart, both from
+        # trade activation, both landed as separate 'active' docs despite the
+        # partial unique index on (trade_id, leg_id, feature='momentum_pending',
+        # status='active') — MongoDB's own docs warn upsert=True isn't fully
+        # race-proof under concurrency even with a unique index backing it; only
+        # _queue_pending_entry_feature_status's find-then-insert-under-lock
+        # pattern was actually verified reliable here. Same per-(trade_id,leg_id)
+        # lock, applied to this function's insert too, closes the gap the unique
+        # index alone didn't.
+        with _get_pending_entry_queue_lock(f'{trade_id}:{queued_leg_id}'):
+            result = feature_col.update_one(
+                {
+                    'trade_id': trade_id,
+                    'leg_id': queued_leg_id,
+                    'feature': 'momentum_pending',
+                    'status': 'active',
+                },
+                {'$setOnInsert': doc},
+                upsert=True,
+            )
         if not result.upserted_id:
             log.info('momentum_pending already active for trade=%s leg=%s — skipping', trade_id, queued_leg_id)
             return False
@@ -3190,6 +3261,13 @@ def _queue_lazy_momentum_to_feature_status(
         # )
         mark_execute_order_dirty_from_trade_id(db, trade_id)
         return True
+    except DuplicateKeyError:
+        # Two concurrent callers (e.g. broker-tick worker + fast-forward step
+        # API) both missed the same not-yet-inserted doc and raced the upsert —
+        # the unique partial index on (trade_id, leg_id, feature='momentum_pending',
+        # status='active') caught the loser. Same outcome as "already queued".
+        log.info('momentum_pending race lost for trade=%s leg=%s — already queued by another caller', trade_id, queued_leg_id)
+        return False
     except Exception as exc:
         log.error('_queue_lazy_momentum_to_feature_status insert error: %s', exc)
         return False
@@ -3206,6 +3284,7 @@ def _queue_pending_entry_feature_status(
     now_ts: str,
     reentry_type: str = '',
     reentry_count_remaining: int | None = None,
+    reentry_reason: str = '',
     is_lazy: bool = False,
     skip_momentum_check: bool = False,
     strike: Any = None,
@@ -3299,6 +3378,7 @@ def _queue_pending_entry_feature_status(
             None if reentry_count_remaining is None
             else max(0, _safe_int(reentry_count_remaining))
         ),
+        'reentry_reason': str(reentry_reason or ''),
         'strike': (
             live_snapshot.get('strike')
             if live_snapshot.get('strike') not in (None, '')
@@ -3461,18 +3541,44 @@ def _queue_live_broker_pending_momentum_entry(
     try:
         from features.live_order_manager import place_live_entry_order
 
-        broker_entry = place_live_entry_order(
-            db,
-            trade,
-            {'id': leg_id, 'position': position_str, 'option': option_type},
-            leg_cfg,
-            symbol,
-            actual_quantity,
-            current_price,
-            force_order_type=forced_order_type,
-            force_limit_price=forced_limit_price,
-            force_trigger_price=forced_trigger_price,
-        )
+        # Same Phase 2 async bridge as _build_mode_entry_order_payload above —
+        # see that call site's comment and async_live_order_manager.py's
+        # docstring for full scope/status/flag behavior.
+        broker_entry = None
+        try:
+            from features.async_live_order_manager import (
+                async_live_entry_enabled,
+                place_live_entry_order_async_bridge,
+            )
+            if async_live_entry_enabled():
+                broker_entry = place_live_entry_order_async_bridge(
+                    trade,
+                    {'id': leg_id, 'position': position_str, 'option': option_type},
+                    leg_cfg,
+                    symbol,
+                    actual_quantity,
+                    current_price,
+                    force_order_type=forced_order_type,
+                    force_limit_price=forced_limit_price,
+                    force_trigger_price=forced_trigger_price,
+                )
+        except Exception as exc:
+            log.debug('[ASYNC LIVE ORDER] bridge unavailable, falling back to sync: %s', exc)
+            broker_entry = None
+
+        if broker_entry is None:
+            broker_entry = place_live_entry_order(
+                db,
+                trade,
+                {'id': leg_id, 'position': position_str, 'option': option_type},
+                leg_cfg,
+                symbol,
+                actual_quantity,
+                current_price,
+                force_order_type=forced_order_type,
+                force_limit_price=forced_limit_price,
+                force_trigger_price=forced_trigger_price,
+            )
     except Exception as exc:
         log.error('momentum live broker entry error leg=%s: %s', leg_id, exc)
         return False
@@ -3687,10 +3793,13 @@ def _process_momentum_pending_feature_legs(
     # Early exit if entry time hasn't arrived — avoids all DB ops and noisy prints
     if activation_mode in {'live', 'fast-forward', 'forward-test'}:
         _raw_et_early = str((trade.get('config') or {}).get('entry_time') or trade.get('entry_time') or '').strip()
-        _et_hhmm = _raw_et_early[11:16] if len(_raw_et_early) >= 16 else _raw_et_early[:5]
-        _now_hhmm_early = now_ts[11:16] if len(now_ts) >= 16 else ''
-        if _et_hhmm and _now_hhmm_early and _now_hhmm_early < _et_hhmm:
-            # print(f'[PENDING FEATURE FLOW] trade_id={trade_id} mode={activation_mode} state=waiting_for_entry_time entry_time={_et_hhmm} now={_now_hhmm_early}')
+        _underlying_early = str(
+            (trade.get('strategy') or {}).get('Ticker')
+            or (trade.get('config') or {}).get('Ticker')
+            or trade.get('ticker') or ''
+        )
+        if not _entry_time_reached(_raw_et_early, now_ts, _underlying_early):
+            # print(f'[PENDING FEATURE FLOW] trade_id={trade_id} mode={activation_mode} state=waiting_for_entry_time entry_time={_raw_et_early}')
             return entered_ids
 
     feature_col = db._db['algo_leg_feature_status']
@@ -3864,14 +3973,12 @@ def _process_momentum_pending_feature_legs(
                 or trade.get('entry_time')
                 or ''
             ).strip()
-            _entry_hhmm = _raw_et[11:16] if len(_raw_et) >= 16 else _raw_et[:5]
-            _now_hhmm = now_ts[11:16] if len(now_ts) >= 16 else ''
-            if _entry_hhmm and _now_hhmm and _now_hhmm < _entry_hhmm:
+            if not _entry_time_reached(_raw_et, now_ts, underlying):
                 feature_col.update_one(
                     {'_id': _doc_id, 'status': 'processing'},
                     {'$set': {'status': 'active', 'processing_started_at': None}},
                 )
-                # print(f'[ENTRY TIME GATE] leg={leg_id} mode={activation_mode} now={_now_hhmm} entry_time={_entry_hhmm} — waiting')
+                # print(f'[ENTRY TIME GATE] leg={leg_id} mode={activation_mode} now={now_ts} entry_time={_raw_et} — waiting')
                 continue
 
         # ── Resolve expiry / strike if not yet done ──────────────────────────
@@ -3902,6 +4009,102 @@ def _process_momentum_pending_feature_legs(
                     f'[LIVE CHAIN SKIPPED] leg={leg_id} strike={strike} '
                     f'base={base_price} target={target_price} ltp={_chain_ltp} source=ws_token'
                 )
+            elif _is_crypto_underlying_local(underlying):
+                # Crypto: must NOT fall through to the NSE-only branch below
+                # (active_option_tokens / fetch_full_chain — a Delta trade has
+                # zero rows there, so live_expiry/strike selection always comes
+                # back empty and this leg gets recorded 'expiry_missing' and
+                # skipped, forever, every single tick). Two cases:
+                if _strike_locked:
+                    # Strike already resolved — WS-fast-path missed above.
+                    # Single-symbol REST fallback (same WS-first/REST-fallback
+                    # primitive the SL/Target path already uses via
+                    # _resolve_quote_first_option_price) instead of a full
+                    # chain refetch, since the strike is already locked — no
+                    # chain scan needed, just this one symbol's current price.
+                    # get_delta_option_quote_price is WS-cache-only by design
+                    # (see delta_event._get_delta_ltp's own docstring) — if
+                    # that's cold too, fetch_option_ticker_rest is the genuine
+                    # REST safety net so this leg's processing doesn't stall
+                    # forever on one missing tick.
+                    from features.delta_event import get_delta_option_quote_price
+                    from features.delta_exchange_client import fetch_option_ticker_rest
+                    _delta_locked_ltp = _safe_float(get_delta_option_quote_price(db, trade, symbol))
+                    _delta_ltp_source = 'ws'
+                    if _delta_locked_ltp <= 0:
+                        _delta_locked_ltp = _safe_float(fetch_option_ticker_rest(symbol))
+                        _delta_ltp_source = 'rest'
+                    print(f"[CRYPTO ENTRY CHECK] locked-leg price refresh trade_id={trade_id} leg_id={leg_id} symbol={symbol} ws_ltp_map_hit={_ws_ltp_for_locked} resolved_ltp={_delta_locked_ltp} source={_delta_ltp_source}", flush=True)
+                    if _delta_locked_ltp > 0:
+                        _chain_ltp = _delta_locked_ltp
+                    else:
+                        continue
+                else:
+                    # Not yet armed — pick strike fresh from the Delta chain.
+                    # Same chain + select_strike_live combo as delta_event.
+                    # resolve_live_pending_entry_snapshot (used for immediate
+                    # 'pending_entry' legs) — 'momentum_pending' legs never
+                    # routed through that helper, so a not-yet-locked momentum
+                    # leg on a crypto underlying fell into the NSE branch below
+                    # and got stuck in 'expiry_missing' forever (this is why
+                    # only the immediate legs entered and any lazy/momentum
+                    # legs on a crypto strategy never did, regardless of how
+                    # many total legs were configured).
+                    from features.delta_event import normalize_crypto_underlying, _get_delta_chain
+                    from features.delta_exchange_client import list_expiries, resolve_delta_expiry
+                    from features.live_option_chain import select_strike_live  # type: ignore
+                    opt_norm = option_type.upper()
+                    delta_underlying = normalize_crypto_underlying(underlying)
+                    _delta_expiries = list_expiries(delta_underlying) if delta_underlying else []
+                    _delta_resolved_expiry = (
+                        resolve_delta_expiry(trade_date, expiry_kind, _delta_expiries)
+                        if _delta_expiries else ''
+                    )
+                    delta_chain = _get_delta_chain(delta_underlying, _delta_resolved_expiry or '') if delta_underlying else {}
+                    if not delta_chain or not delta_chain.get('chain', {}).get(opt_norm):
+                        entry_print(f'[MOMENTUM PENDING] leg={leg_id} empty Delta chain {underlying} — skipping')
+                        _record_live_entry_blocked(
+                            db, trade, leg_id, 'chain_empty',
+                            f'Delta option chain for {underlying} came back empty (no {opt_norm} rows).',
+                            now_ts, option_type=opt_norm, expiry_kind=expiry_kind, strike_parameter=strike_param_raw,
+                        )
+                        continue
+
+                    _delta_spot_price = _safe_float(delta_chain.get('spot_price')) or spot_price
+                    _delta_atm_strike = _safe_float(delta_chain.get('atm_strike')) or _delta_spot_price
+                    _delta_strike_interval = _safe_float(delta_chain.get('strike_interval')) or 1.0
+                    sel = select_strike_live(
+                        delta_chain['chain'], entry_kind, strike_param_raw, opt_norm, position_str,
+                        _delta_spot_price, underlying, leg_id=leg_id,
+                        atm_step_override=int(round(_delta_strike_interval)) if _delta_strike_interval else None,
+                        atm_strike_override=_delta_atm_strike,
+                    )
+                    if not sel:
+                        entry_print(f'[MOMENTUM PENDING] leg={leg_id} no strike found in Delta chain — skipping')
+                        _record_live_entry_blocked(
+                            db, trade, leg_id, 'strike_missing',
+                            f'Could not select a strike for {underlying} {opt_norm} '
+                            f'(entry_kind={entry_kind or "-"}, strike_parameter={strike_param_raw!r}).',
+                            now_ts, option_type=opt_norm, expiry_kind=expiry_kind, strike_parameter=strike_param_raw,
+                        )
+                        continue
+
+                    expiry         = str(delta_chain.get('expiry') or '')
+                    strike         = sel['strike']
+                    # Delta has no separate numeric-token concept — symbol IS the
+                    # real identity (see delta_event.resolve_live_pending_entry_
+                    # snapshot's token comment for why 'token' mirrors 'symbol').
+                    symbol         = str(sel.get('symbol') or '')
+                    token          = symbol
+                    _strike_meta   = sel.get('meta') or {}
+                    _lazy_chain_iv = _safe_float(sel.get('iv')) or None
+                    _needs_db_write = True
+                    # Points (mark_raw), not the contract_value-scaled 'ltp' — matches
+                    # entry_trade.price's convention, see delta_event._get_delta_ltp's
+                    # matching comment.
+                    _chain_ltp = _safe_float(sel.get('mark_raw')) or _safe_float(sel.get('ltp'))
+                    if token and _chain_ltp > 0 and ltp_map is not None:
+                        ltp_map[token] = _chain_ltp
             else:
                 try:
                     from features.live_option_chain import fetch_full_chain, select_strike_live  # type: ignore
@@ -4401,6 +4604,18 @@ def _process_momentum_pending_feature_legs(
             'entry_trade': entry_trade_payload,
             'exit_trade': None,
             'spot_at_queue': _safe_float(feat_doc.get('spot_at_queue')),
+            # Carried over from the queue doc — without this, a promoted reentry
+            # leg's reentry_count_remaining/reentry_type reset to _build_pending_leg's
+            # defaults ('' / None), so _reentry_budget_remaining() can never see this
+            # leg has already used up its budget and always falls back to the full
+            # configured ReentryCount, letting a leg reenter far more times than
+            # configured (observed: 3 reentries on a ReentryCount=1 leg).
+            'reentry_type': str(feat_doc.get('reentry_type') or ''),
+            'reentry_count_remaining': (
+                None if feat_doc.get('reentry_count_remaining') is None
+                else _safe_int(feat_doc.get('reentry_count_remaining'))
+            ),
+            'reentry_reason': str(feat_doc.get('reentry_reason') or ''),
         })
 
         # ── Live mode: place broker order BEFORE writing leg to DB ──────────────
@@ -4538,10 +4753,18 @@ def _reentry_budget_remaining(db: MongoData, trade: dict, triggered_by: str, con
 
 
 def _handle_reentry(db: MongoData, trade: dict, leg_config: dict,
-                     reentry_config: dict, triggered_by: str, now_ts: str) -> str | None:
+                     reentry_config: dict, triggered_by: str, now_ts: str,
+                     exit_reason: str = '') -> str | None:
     """
     Process a re-entry or lazy-leg trigger.
     Returns a string describing what was queued, or None.
+
+    exit_reason: 'sl' or 'target' — which exit condition triggered this
+    reentry (the caller already knows, since it picks between
+    get_reentry_sl_config/get_reentry_tp_config before calling in). Threaded
+    through to the new leg's reentry_reason field purely for display (e.g.
+    FastForward.tsx's leg title showing "(SL) Re-entry 1" vs "(TP) Re-entry 1") —
+    it plays no part in the reentry logic itself.
     """
     if not reentry_config:
         return None
@@ -4621,6 +4844,7 @@ def _handle_reentry(db: MongoData, trade: dict, leg_config: dict,
         new_leg = _build_pending_leg(reentry_id, leg_config, trade, now_ts, triggered_by, leg_type=leg_type)
         new_leg['reentry_count_remaining'] = count - 1
         new_leg['reentry_type'] = 'Immediate'
+        new_leg['reentry_reason'] = exit_reason
         new_leg['skip_momentum_check'] = True  # Immediate reentry must enter ASAP, skip LegMomentum gate
         if strict_history_mode:
             queued = _queue_pending_entry_feature_status(
@@ -4630,6 +4854,7 @@ def _handle_reentry(db: MongoData, trade: dict, leg_config: dict,
                 now_ts=now_ts,
                 reentry_type='Immediate',
                 reentry_count_remaining=count - 1,
+                reentry_reason=exit_reason,
                 is_lazy=True,
                 skip_momentum_check=True,
             )
@@ -4652,6 +4877,7 @@ def _handle_reentry(db: MongoData, trade: dict, leg_config: dict,
         new_leg = _build_pending_leg(reentry_id, leg_config, trade, now_ts, triggered_by, leg_type=leg_type)
         new_leg['reentry_type'] = 'AtCost'
         new_leg['reentry_count_remaining'] = max(0, _rc_count - 1)
+        new_leg['reentry_reason'] = exit_reason
         # AtCost must skip LegMomentum gate — it uses its own cost price check instead.
         new_leg['skip_momentum_check'] = True
         # Copy parent leg's strike/expiry/token/symbol (same strike for re-entry) and cost price.
@@ -4689,6 +4915,7 @@ def _handle_reentry(db: MongoData, trade: dict, leg_config: dict,
                 now_ts=now_ts,
                 reentry_type='AtCost',
                 reentry_count_remaining=max(0, _rc_count - 1),
+                reentry_reason=exit_reason,
                 is_lazy=True,
                 skip_momentum_check=True,
                 strike=new_leg.get('strike'),
@@ -4720,6 +4947,7 @@ def _handle_reentry(db: MongoData, trade: dict, leg_config: dict,
         new_leg = _build_pending_leg(reentry_id, leg_config, trade, now_ts, triggered_by, leg_type=leg_type)
         new_leg['reentry_type'] = 'LikeOriginal'
         new_leg['reentry_count_remaining'] = count - 1
+        new_leg['reentry_reason'] = exit_reason
         if strict_history_mode:
             queued = _queue_pending_entry_feature_status(
                 db, trade, reentry_id, leg_config,
@@ -4728,6 +4956,7 @@ def _handle_reentry(db: MongoData, trade: dict, leg_config: dict,
                 now_ts=now_ts,
                 reentry_type='LikeOriginal',
                 reentry_count_remaining=count - 1,
+                reentry_reason=exit_reason,
                 is_lazy=True,
             )
             if queued:
@@ -4833,6 +5062,7 @@ def trigger_live_exit_followups(
                 reentry_cfg,
                 normalized_leg_id,
                 now_ts,
+                exit_reason=('sl' if normalized_reason == 'stoploss' else 'target'),
             )
             if reentry_result:
                 actions.append(reentry_result)
@@ -4844,10 +5074,22 @@ def trigger_live_exit_followups(
         refreshed_trade.get('ticker')
         or ((refreshed_trade.get('config') or {}).get('Ticker') or '')
     ).strip()
-    try:
-        lot_size = db.get_lot_size(now_ts[:10], underlying)
-    except Exception:
-        lot_size = 75
+    if _is_crypto_underlying_local(underlying):
+        # CRYPTO BUGFIX: db.get_lot_size only knows NSE's lot-size table — a Delta
+        # underlying (BTC/ETH) always misses it, falling into the `except` branch
+        # below and persisting the NSE fallback (75, an old-NIFTY-range default) as
+        # this leg's own lot_size at entry, forever. Every downstream
+        # qty=quantity*lot_size read (compute_strategy_mtm's Overall SL/Target
+        # trigger, the live MTM broadcast, etc.) then treated the position as 75x
+        # larger than it actually is. A Delta leg's real "lot size" is always 1 —
+        # quantity IS the true traded contract count already (see
+        # strategyLegPnl.ts's legQty() comment for this same fix's frontend side).
+        lot_size = 1
+    else:
+        try:
+            lot_size = db.get_lot_size(now_ts[:10], underlying)
+        except Exception:
+            lot_size = 75
 
     try:
         entered_ids = _process_momentum_pending_feature_legs(
@@ -5916,6 +6158,70 @@ def _extract_hhmm(raw_time: str) -> str:
     return raw_value[:5]
 
 
+def _entry_time_reached(entry_time_raw: str, now_ts: str, underlying: str = '') -> bool:
+    """
+    True once entry_time has arrived (the entry gate should let processing
+    continue), False while still waiting. Single source of truth for every
+    live/fast-forward/forward-test entry-time gate in this file — there were
+    5 independent HH:MM-only copies of this comparison before this helper
+    (grep for its call sites), all correct for NSE but silently wrong for
+    crypto.
+
+    NSE (underlying not a Delta symbol): HH:MM-only comparison, UNCHANGED
+    from every prior copy — one trading session per calendar day, entry_time
+    means "this clock time, today", so the date component is deliberately
+    ignored (a trade created yesterday whose entry_time is still upcoming
+    today must still fire).
+
+    Crypto (BTC/ETH): full date+time comparison. A crypto trade's entry_time/
+    exit_time together define an explicit, possibly-midnight-spanning window
+    (e.g. entry_time "2026-08-21 23:59:59" / exit_time "2026-08-22 23:58:59"
+    — a deliberate ~24h window for a market with no daily session boundary),
+    not a repeating daily clock time. HH:MM-only comparison against a window
+    like that stays "not yet arrived" for the ~18 hours before wall-clock
+    time-of-day happens to reach the entry_time's HH:MM, defeating the whole
+    point of a 24h window regardless of which real day it opened. Handles
+    both the "YYYY-MM-DD HH:MM:SS" (space) and "YYYY-MM-DDTHH:MM:SS" (T)
+    separators this codebase uses in different places for entry_time vs
+    now_ts respectively.
+    """
+    raw = str(entry_time_raw or '').strip()
+    if not raw:
+        return True
+    from features.delta_event import is_crypto_underlying
+    if not is_crypto_underlying(underlying):
+        et_hhmm = raw[11:16] if len(raw) >= 16 else raw[:5]
+        now_hhmm = str(now_ts or '')[11:16] if len(str(now_ts or '')) >= 16 else str(now_ts or '')[:5]
+        if et_hhmm and now_hhmm and now_hhmm < et_hhmm:
+            return False
+        return True
+    et_norm = raw.replace(' ', 'T')[:19]
+    now_norm = str(now_ts or '').replace(' ', 'T')[:19]
+    return bool(et_norm) and now_norm >= et_norm
+
+
+def _is_crypto_underlying_local(underlying: str) -> bool:
+    """Local wrapper around delta_event.is_crypto_underlying — avoids a
+    scattered local `from features.delta_event import ...` at every one of
+    this file's several crypto-detection call sites."""
+    from features.delta_event import is_crypto_underlying
+    return is_crypto_underlying(underlying)
+
+
+def _pnl_contract_value(underlying: str) -> float:
+    """1.0 for NSE (entry/current prices are already $), or Delta's
+    DELTA_CONTRACT_VALUE for a crypto underlying — entry_trade.price and
+    every live price read for a Delta leg are raw points (see delta_event.
+    _get_delta_ltp's comment), so a real $ PnL needs this factor applied
+    explicitly; NSE math must stay untouched."""
+    from features.delta_event import normalize_crypto_underlying
+    crypto_underlying = normalize_crypto_underlying(underlying)
+    if not crypto_underlying:
+        return 1.0
+    from features.delta_exchange_client import DELTA_CONTRACT_VALUE
+    return DELTA_CONTRACT_VALUE.get(crypto_underlying, 1.0)
+
+
 def _serialize_trade_record(item: dict) -> dict:
     ticker_value = str(
         item.get('ticker')
@@ -6351,8 +6657,17 @@ def _resolve_trade_leg_configs(trade: dict) -> dict:
     strategy_cfg = trade.get('strategy') or {}
     leg_list = list(strategy_cfg.get('ListOfLegConfigs') or [])
     for lc in leg_list:
-        if isinstance(lc, dict):
-            all_leg_configs[str(lc.get('id') or '')] = lc
+        if not isinstance(lc, dict):
+            continue
+        leg_id = str(lc.get('id') or '').strip()
+        if not leg_id:
+            log.warning(
+                'ListOfLegConfigs entry missing "id" for trade=%s — SL/Target/TrailSL '
+                'cannot be tracked for this leg (InstrumentKind=%s StrikeParameter=%s)',
+                trade.get('_id'), lc.get('InstrumentKind'), lc.get('StrikeParameter'),
+            )
+            continue
+        all_leg_configs[leg_id] = lc
     idle_cfg = strategy_cfg.get('IdleLegConfigs') or {}
     if isinstance(idle_cfg, dict):
         all_leg_configs.update(idle_cfg)
@@ -6439,6 +6754,71 @@ def _populate_legs_from_history(db: 'MongoData', records: list[dict]) -> list[di
         new_rec['pending_legs_count'] = sum(1 for l in history_legs if int(l.get('status') or 0) == 0)
         enriched.append(new_rec)
     return _attach_leg_feature_statuses(db, enriched)
+
+
+def _strip_reentry_suffix(raw: str) -> str:
+    """'z0vz2dpr_re_20260823091552_re_20260823091657' -> 'z0vz2dpr' — the
+    stable base config id a reentry chain traces back to."""
+    return re.split(r'_re_', str(raw or ''), maxsplit=1, flags=re.IGNORECASE)[0].strip()
+
+
+def _build_leg_ordinal_maps(strategy: dict) -> tuple[dict[str, int], dict[str, int]]:
+    """
+    Maps a leg config's stable id to its 1-based position in the strategy —
+    powers the frontend's "Leg 1"/"Leg 2"/"Lazy-leg 1" labeling (getLegTitle
+    in FastForward.tsx) so parent legs and lazy legs each get a consistent,
+    human-identifiable serial number instead of an opaque random id.
+    """
+    list_map: dict[str, int] = {}
+    for idx, lc in enumerate(strategy.get('ListOfLegConfigs') or []):
+        if isinstance(lc, dict):
+            cid = str(lc.get('id') or '').strip()
+            if cid and cid not in list_map:
+                list_map[cid] = idx + 1
+    idle_map: dict[str, int] = {}
+    idle_cfg = strategy.get('IdleLegConfigs') or {}
+    if isinstance(idle_cfg, dict):
+        for idx, key in enumerate(idle_cfg.keys()):
+            k = str(key).strip()
+            if k and k not in idle_map:
+                idle_map[k] = idx + 1
+    elif isinstance(idle_cfg, list):
+        for idx, lc in enumerate(idle_cfg):
+            if isinstance(lc, dict):
+                cid = str(lc.get('id') or '').strip()
+                if cid and cid not in idle_map:
+                    idle_map[cid] = idx + 1
+    return list_map, idle_map
+
+
+def _resolve_leg_ordinals(
+    base_id: str,
+    parent_of: dict[str, str],
+    list_map: dict[str, int],
+    idle_map: dict[str, int],
+) -> tuple[int | None, int | None]:
+    """
+    (leg_config_index, lazy_config_index) for a leg's base config id.
+    leg_config_index is the ultimate ListOfLegConfigs parent's serial number
+    (1-based), found by walking parent_leg_id/triggered_by links (bounded —
+    a lazy leg's reentry chain can be several hops from its ListOfLegConfigs
+    ancestor). lazy_config_index is set only when base_id itself is a true
+    IdleLegConfigs entry.
+    """
+    lazy_index = idle_map.get(base_id)
+    cursor = base_id
+    seen: set[str] = set()
+    for _ in range(20):
+        if cursor in list_map:
+            return list_map[cursor], lazy_index
+        if cursor in seen:
+            break
+        seen.add(cursor)
+        nxt = parent_of.get(cursor)
+        if not nxt:
+            break
+        cursor = _strip_reentry_suffix(nxt)
+    return None, lazy_index
 
 
 def _attach_leg_feature_statuses(db: 'MongoData', records: list[dict]) -> list[dict]:
@@ -6601,6 +6981,7 @@ def _attach_leg_feature_statuses(db: 'MongoData', records: list[dict]) -> list[d
             'lazy_leg_ref': row_copy.get('lazy_leg_ref'),
             'parent_leg_id': row_copy.get('parent_leg_id'),
             'reentry_type': row_copy.get('reentry_type'),
+            'reentry_reason': row_copy.get('reentry_reason'),
             'reentry_count_remaining': row_copy.get('reentry_count_remaining'),
             'entry_kind': row_copy.get('entry_kind'),
             'strike_parameter': row_copy.get('strike_parameter'),
@@ -6648,10 +7029,24 @@ def _attach_leg_feature_statuses(db: 'MongoData', records: list[dict]) -> list[d
         log.warning('_attach_leg_feature_statuses error: %s', exc)
         return records
 
+    # base_leg_id -> base_parent_id, per trade — derived from every loaded
+    # feature row's own parent_leg_id/triggered_by. Feeds _resolve_leg_ordinals'
+    # walk back to each leg's ultimate ListOfLegConfigs ancestor.
+    parent_of_by_trade: dict[str, dict[str, str]] = {}
+    for (_t_id, _l_id), _rows in feature_rows_by_key.items():
+        _base = _strip_reentry_suffix(_l_id)
+        for _row in _rows:
+            _parent = str(_row.get('parent_leg_id') or _row.get('triggered_by') or '').strip()
+            if _parent:
+                parent_of_by_trade.setdefault(_t_id, {})[_base] = _strip_reentry_suffix(_parent)
+                break
+
     enriched_records: list[dict] = []
     for rec in records:
         trade_id = str(rec.get('_id') or '')
         legs = rec.get('legs') if isinstance(rec.get('legs'), list) else []
+        _list_map, _idle_map = _build_leg_ordinal_maps(rec.get('strategy') or {})
+        _parent_of = parent_of_by_trade.get(trade_id, {})
         existing_leg_ids: set[str] = set()
         enriched_legs: list[dict] = []
         for leg in legs:
@@ -6703,6 +7098,12 @@ def _attach_leg_feature_statuses(db: 'MongoData', records: list[dict]) -> list[d
             leg_copy['feature_status_map'] = feature_map
             leg_copy['feature_status_rows'] = list(feature_map.values()) if feature_map else feature_rows
             leg_copy['active_trigger_descriptions'] = active_descriptions
+            _leg_base = _strip_reentry_suffix(str(
+                leg_copy.get('lazy_leg_ref') or leg_copy.get('leg_id') or leg_copy.get('id') or ''
+            ))
+            leg_copy['leg_config_index'], leg_copy['lazy_config_index'] = _resolve_leg_ordinals(
+                _leg_base, _parent_of, _list_map, _idle_map
+            )
             enriched_legs.append(leg_copy)
 
         pending_feature_legs: list[dict] = []
@@ -6723,7 +7124,14 @@ def _attach_leg_feature_statuses(db: 'MongoData', records: list[dict]) -> list[d
                     continue
                 if str(row.get('status') or '').strip().lower() != 'active':
                     continue
-                pending_feature_legs.append(_build_pending_feature_leg(row))
+                pending_leg = _build_pending_feature_leg(row)
+                _pending_base = _strip_reentry_suffix(str(
+                    pending_leg.get('lazy_leg_ref') or pending_leg.get('leg_id') or pending_leg.get('id') or ''
+                ))
+                pending_leg['leg_config_index'], pending_leg['lazy_config_index'] = _resolve_leg_ordinals(
+                    _pending_base, _parent_of, _list_map, _idle_map
+                )
+                pending_feature_legs.append(pending_leg)
         new_rec = dict(rec)
         new_rec['legs'] = enriched_legs
         new_rec['pending_feature_legs'] = pending_feature_legs
@@ -9295,7 +9703,12 @@ def _extract_running_positions(
 
         raw_entry_time = str(trade.get('entry_time') or '')
         entry_time_hhmm = _extract_hhmm(raw_entry_time)
-        before_entry = bool(entry_time_hhmm and market_hhmm < entry_time_hhmm)
+        # market_time here is a bare "HH:MM" (see algo.trade/api.py's listen_hhmm) — build
+        # a full "date HH:MM" so _entry_time_reached's crypto branch (full date+time
+        # comparison, for a possibly-midnight-spanning 24h window) has a real date to work
+        # with; its NSE branch only ever reads the HH:MM portion regardless, so this is a
+        # no-op for every existing (backtest/NSE) caller of this same code path.
+        before_entry = not _entry_time_reached(raw_entry_time, f'{selected_date} {market_time}', underlying)
         entry_snapshot_timestamp = _build_snapshot_timestamp(selected_date, entry_time_hhmm) if entry_time_hhmm else snapshot_timestamp
         _print_backtest_strategy_status(
             trade,
@@ -9306,10 +9719,15 @@ def _extract_running_positions(
         )
 
         if underlying not in lot_size_cache:
-            try:
-                lot_size_cache[underlying] = db.get_lot_size(selected_date, underlying)
-            except Exception:
-                lot_size_cache[underlying] = 75
+            if _is_crypto_underlying_local(underlying):
+                # CRYPTO BUGFIX: see the identical fix's own comment a few thousand lines
+                # down (the momentum-pending-leg lot_size resolution) for the full rationale.
+                lot_size_cache[underlying] = 1
+            else:
+                try:
+                    lot_size_cache[underlying] = db.get_lot_size(selected_date, underlying)
+                except Exception:
+                    lot_size_cache[underlying] = 75
         default_lot_size = lot_size_cache[underlying]
 
         refreshed_trade = trade
@@ -9465,7 +9883,15 @@ def _extract_running_positions(
             ) or None
             quantity = _safe_int(leg.get('quantity') or entry_trade.get('quantity'))
             lot_size = _safe_int(leg.get('lot_size'), 1)
-            effective_quantity = max(0, quantity) * max(1, lot_size)
+            # CRYPTO BUGFIX: a Delta leg's stored lot_size can still be a stale NSE
+            # carryover (see the entry-time fix above) — ignore it for crypto and
+            # trust quantity as the true contract count, same as trading_core.py's
+            # compute_strategy_mtm.
+            effective_quantity = (
+                max(0, quantity)
+                if _is_crypto_underlying_local(underlying)
+                else max(0, quantity) * max(1, lot_size)
+            )
             strike = leg.get('strike')
             expiry_date = str(leg.get('expiry_date') or '')
             option_type = str(leg.get('option') or '')
@@ -9487,7 +9913,7 @@ def _extract_running_positions(
                 (entry_price - current_price) * effective_quantity
                 if is_sell_pos else
                 (current_price - entry_price) * effective_quantity
-            )
+            ) * _pnl_contract_value(underlying)
 
             token = make_token(underlying, expiry_date, strike, option_type)
             leg_id = str(leg.get('id') or '')
@@ -9663,7 +10089,12 @@ def _process_backtest_trade_tick(
         entry_price = _safe_float(entry_trade.get('price'))
         quantity    = _safe_int(leg.get('quantity') or entry_trade.get('quantity'))
         lot_size    = _safe_int(leg.get('lot_size'), 1)
-        effective_quantity = max(0, quantity) * max(1, lot_size)
+        # CRYPTO BUGFIX: see the identical fix's comment in _extract_running_positions.
+        effective_quantity = (
+            max(0, quantity)
+            if _is_crypto_underlying_local(underlying)
+            else max(0, quantity) * max(1, lot_size)
+        )
         strike      = leg.get('strike')
         expiry_date = str(leg.get('expiry_date') or '')
         option_type = str(leg.get('option') or '')
@@ -9721,7 +10152,8 @@ def _process_backtest_trade_tick(
             # Step 2: fetch exit price using correct token
             base_exit_price = ltp_map.get(leg_id) or _safe_float(leg.get('last_saw_price'))
             exit_price = _resolve_quote_first_option_price(
-                db, trade, leg, activation_mode=activation_mode, fallback_price=base_exit_price
+                db, trade, leg, activation_mode=activation_mode, fallback_price=base_exit_price,
+                is_sell=is_sell_pos,
             )
 
             # Step 3: get IV from full live option chain (CE/PE IV per strike)
@@ -9763,7 +10195,8 @@ def _process_backtest_trade_tick(
         # ── Get LTP from pre-fetched map (via algo_backtest_event) ────────
         current_price = ltp_map.get(leg_id) or _safe_float(leg.get('last_saw_price'))
         current_price = _resolve_quote_first_option_price(
-            db, trade, leg, activation_mode=activation_mode, fallback_price=current_price
+            db, trade, leg, activation_mode=activation_mode, fallback_price=current_price,
+            is_sell=is_sell_pos,
         )
         if current_price <= 0:
             continue
@@ -9805,7 +10238,7 @@ def _process_backtest_trade_tick(
             (entry_price - current_price) * effective_quantity
             if is_sell_pos else
             (current_price - entry_price) * effective_quantity
-        )
+        ) * _pnl_contract_value(underlying)
 
         sl_is_underlying = is_underlying_config(sl_config)
         tp_is_underlying = is_underlying_config(tp_config)
@@ -9831,7 +10264,7 @@ def _process_backtest_trade_tick(
             reentry_cfg = get_reentry_sl_config(leg_cfg)
             if reentry_cfg:
                 leg_cfg_with_id = dict(leg_cfg, id=leg_id)
-                result = _handle_reentry(db, trade, leg_cfg_with_id, reentry_cfg, leg_id, now_ts)
+                result = _handle_reentry(db, trade, leg_cfg_with_id, reentry_cfg, leg_id, now_ts, exit_reason='sl')
                 if result:
                     actions_taken.append(f'{trade_id}/{leg_id}: {result}')
                     re_type = str(reentry_cfg.get('Type') or '')
@@ -9884,7 +10317,7 @@ def _process_backtest_trade_tick(
             reentry_cfg = get_reentry_tp_config(leg_cfg)
             if reentry_cfg:
                 leg_cfg_with_id = dict(leg_cfg, id=leg_id)
-                result = _handle_reentry(db, trade, leg_cfg_with_id, reentry_cfg, leg_id, now_ts)
+                result = _handle_reentry(db, trade, leg_cfg_with_id, reentry_cfg, leg_id, now_ts, exit_reason='target')
                 if result:
                     actions_taken.append(f'{trade_id}/{leg_id}: {result}')
                     re_type = str(reentry_cfg.get('Type') or '')
@@ -10003,7 +10436,8 @@ def _process_backtest_trade_tick(
                     activation_mode=activation_mode,
                 )
                 _ep = _resolve_quote_first_option_price(
-                    db, trade, _leg, activation_mode=activation_mode, fallback_price=_ep
+                    db, trade, _leg, activation_mode=activation_mode, fallback_price=_ep,
+                    is_sell=_is_sell(str(_leg.get('position') or '')),
                 )
                 close_leg_in_db(db, trade_id, _idx, _ep, exit_reason, now_ts, leg_id=_lid, activation_mode=activation_mode)
                 try:
@@ -11296,7 +11730,7 @@ def _live_minute_tick(db: MongoData, trade_date: str) -> dict:
         exit_time_hhmm = raw_exit_time[11:16] if len(raw_exit_time) >= 16 else raw_exit_time[:5]
 
         past_exit = bool(exit_time_hhmm and now_time >= exit_time_hhmm)
-        before_entry = bool(entry_time_hhmm and now_time < entry_time_hhmm)
+        before_entry = not _entry_time_reached(raw_entry_time, now_ts, underlying)
 
         # ── Live exit_time: cancel pending orders + broker exit — same as manual squareoff ──
         if past_exit:
@@ -11309,10 +11743,15 @@ def _live_minute_tick(db: MongoData, trade_date: str) -> dict:
                 log.error('[EXIT TIME SQUAREOFF] trade=%s: %s', trade_id, _sqoff_exc)
             continue
 
-        try:
-            lot_size = db.get_lot_size(trade_date, underlying)
-        except Exception:
-            lot_size = 75
+        if _is_crypto_underlying_local(underlying):
+            # CRYPTO BUGFIX: see the identical fix's own comment a few thousand lines
+            # up (the momentum-pending-leg lot_size resolution) for the full rationale.
+            lot_size = 1
+        else:
+            try:
+                lot_size = db.get_lot_size(trade_date, underlying)
+            except Exception:
+                lot_size = 75
 
         refreshed_trade = trade
         created_original_legs, refreshed_trade = _queue_original_legs_if_needed(db, refreshed_trade, now_ts)
@@ -11368,7 +11807,8 @@ def _live_minute_tick(db: MongoData, trade_date: str) -> dict:
                 leg_token = str(leg.get('token') or '')
 
                 exit_price = _resolve_quote_first_option_price(
-                    db, trade, leg, activation_mode='live', fallback_price=0.0
+                    db, trade, leg, activation_mode='live', fallback_price=0.0,
+                    is_sell=_is_sell(str(leg.get('position') or '')),
                 )
 
                 _exit_time_chain_doc: dict = {}
@@ -11432,7 +11872,12 @@ def _live_minute_tick(db: MongoData, trade_date: str) -> dict:
             entry_price = _safe_float(entry_trade.get('price'))
             quantity = _safe_int(leg.get('quantity') or entry_trade.get('quantity'))
             lot_size = _safe_int(leg.get('lot_size'), 1)
-            effective_quantity = max(0, quantity) * max(1, lot_size)
+            # CRYPTO BUGFIX: see the identical fix's comment in _extract_running_positions.
+            effective_quantity = (
+                max(0, quantity)
+                if _is_crypto_underlying_local(underlying)
+                else max(0, quantity) * max(1, lot_size)
+            )
             strike = leg.get('strike')
             expiry_date = str(leg.get('expiry_date') or '')
             option_type = str(leg.get('option') or '')
@@ -11443,7 +11888,8 @@ def _live_minute_tick(db: MongoData, trade_date: str) -> dict:
             chain_doc = get_latest_chain_doc(chain_col, underlying, expiry_date, strike, option_type, trade_date)
             current_price = _safe_float(chain_doc.get('close'), _safe_float(leg.get('last_saw_price')))
             current_price = _resolve_quote_first_option_price(
-                db, trade, leg, activation_mode='live', fallback_price=current_price
+                db, trade, leg, activation_mode='live', fallback_price=current_price,
+                is_sell=is_sell_pos,
             )
             spot_price = _safe_float(chain_doc.get('spot_price'))
             _live_exit_iv  = _safe_float(chain_doc.get('iv')) or None
@@ -11487,7 +11933,7 @@ def _live_minute_tick(db: MongoData, trade_date: str) -> dict:
                 (entry_price - current_price) * effective_quantity
                 if is_sell_pos else
                 (current_price - entry_price) * effective_quantity
-            )
+            ) * _pnl_contract_value(underlying)
 
             token = make_token(underlying, expiry_date, strike, option_type)
 
@@ -11527,7 +11973,7 @@ def _live_minute_tick(db: MongoData, trade_date: str) -> dict:
                 if reentry_cfg:
                     leg_cfg_with_id = dict(leg_cfg)
                     leg_cfg_with_id['id'] = leg_id
-                    result = _handle_reentry(db, trade, leg_cfg_with_id, reentry_cfg, leg_id, now_ts)
+                    result = _handle_reentry(db, trade, leg_cfg_with_id, reentry_cfg, leg_id, now_ts, exit_reason='sl')
                     if result:
                         actions_taken.append(f'{trade_id}/{leg_id}: {result}')
                         re_type = str(reentry_cfg.get('Type') or '')
@@ -11582,7 +12028,7 @@ def _live_minute_tick(db: MongoData, trade_date: str) -> dict:
                 if reentry_cfg:
                     leg_cfg_with_id = dict(leg_cfg)
                     leg_cfg_with_id['id'] = leg_id
-                    result = _handle_reentry(db, trade, leg_cfg_with_id, reentry_cfg, leg_id, now_ts)
+                    result = _handle_reentry(db, trade, leg_cfg_with_id, reentry_cfg, leg_id, now_ts, exit_reason='target')
                     if result:
                         actions_taken.append(f'{trade_id}/{leg_id}: {result}')
                         re_type = str(reentry_cfg.get('Type') or '')
@@ -12367,7 +12813,19 @@ def _process_one_entry_record(
         if not trade_id:
             return entries_executed
 
-        if record_entry_time_hhmmss and len(record_entry_time_hhmmss) >= 8 and listen_time_hhmmss:
+        from features.delta_event import is_crypto_underlying
+        if is_crypto_underlying(record.get('ticker') or ''):
+            # Crypto: entry_time/exit_time define an explicit (often midnight-
+            # spanning) window, not a once-a-day exact-tick match — always route
+            # through the catch-up branch below once the window has opened,
+            # relying on its existing already_entered check for idempotency
+            # (same safety property NSE's catch-up already has, just reached on
+            # every tick within the window instead of only after a missed exact
+            # tick) rather than requiring listen_time to land on the exact second.
+            entry_time_match = False
+            entry_time_past = _entry_time_reached(record.get('entry_time') or '', listen_timestamp, record.get('ticker') or '')
+            print(f"[CRYPTO ENTRY CHECK] trade_id={trade_id} ticker={record.get('ticker')} entry_time={record.get('entry_time')} listen_timestamp={listen_timestamp} entry_time_past={entry_time_past}", flush=True)
+        elif record_entry_time_hhmmss and len(record_entry_time_hhmmss) >= 8 and listen_time_hhmmss:
             entry_time_match = (record_entry_time_hhmmss == listen_time_hhmmss)
             entry_time_past = (listen_time_hhmmss > record_entry_time_hhmmss)
         else:
@@ -12390,6 +12848,8 @@ def _process_one_entry_record(
                 }) > 0
             except Exception:
                 already_entered = True  # safe: don't double-enter on error
+            if is_crypto_underlying(record.get('ticker') or ''):
+                print(f"[CRYPTO ENTRY CHECK] trade_id={trade_id} already_entered={already_entered}", flush=True)
             if already_entered:
                 return entries_executed
             # No legs entered yet but listen_time > entry_time → instant catch-up entry
@@ -12398,6 +12858,8 @@ def _process_one_entry_record(
             catch_up = False
 
         if not entry_time_match and not catch_up:
+            if is_crypto_underlying(record.get('ticker') or ''):
+                print(f"[CRYPTO ENTRY CHECK] trade_id={trade_id} BLOCKED — entry_time_match={entry_time_match} catch_up={catch_up}", flush=True)
             return entries_executed
 
         # print(
@@ -12427,10 +12889,20 @@ def _process_one_entry_record(
 
             pass
         underlying = str((trade.get('config') or {}).get('Ticker') or trade.get('ticker') or '')
-        try:
-            lot_size = db.get_lot_size(trade_date, underlying)
-        except Exception:
-            lot_size = 75
+        if is_crypto_underlying(underlying):
+            # CRYPTO BUGFIX: see the identical fix's own comment on the momentum-
+            # pending-leg lot_size resolution (near _process_momentum_pending_feature_legs)
+            # for the full rationale — db.get_lot_size's NSE fallback (75) was being
+            # persisted as this leg's lot_size at entry.
+            lot_size = 1
+        else:
+            try:
+                lot_size = db.get_lot_size(trade_date, underlying)
+            except Exception:
+                lot_size = 75
+
+        if is_crypto_underlying(underlying):
+            print(f"[CRYPTO ENTRY CHECK] trade_id={trade_id} PASSED gate — underlying={underlying} lot_size={lot_size} legs_in_trade={len(trade.get('legs') or [])} proceeding_to_try_enter", flush=True)
 
         trade_record_enriched = _populate_legs_from_history(db, [_serialize_trade_record(trade)])
         enriched_trade = trade_record_enriched[0] if trade_record_enriched else {'legs': [], 'pending_feature_legs': []}

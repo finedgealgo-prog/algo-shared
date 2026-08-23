@@ -842,11 +842,35 @@ class _LiveQuoteHub:
                 # REST fallback below is the only other source; this hot
                 # 0.5s loop stays a pure dict lookup either way, no I/O here.
                 ltp_float = self._rest_ltp_cache.get(token, 0.0)
+            if ltp_float <= 0:
+                # A crypto leg's "token" is its Delta symbol (see delta_event.py's
+                # token-vs-symbol comment) — never present in broker_ticker_manager
+                # (NSE-only), so it always falls through to here. delta_ticker_
+                # manager.get_ticker is a pure in-memory dict read (no I/O), same
+                # cost profile as the ltp_map lookup above, safe for this hot loop.
+                ltp_float = self._get_delta_ltp_no_io(token)
             if ltp_float <= 0 or session.last_sent.get(token) == ltp_float:
                 continue
             session.last_sent[token] = ltp_float
             changed.append({"token": token, "ltp": ltp_float})
         return changed
+
+    @staticmethod
+    def _get_delta_ltp_no_io(symbol: str) -> float:
+        """In-memory-only Delta price read — no REST call (see _collect_changed_ltp's
+        hot-loop constraint); _refresh_missing_via_rest's Delta pass below is what
+        backs a symbol still missing after this. Raw points (Delta's own quoted
+        mark_price, unscaled) — mirrors delta_event._get_delta_ltp's convention, which
+        matches entry_trade.price; a frontend consumer that needs $ applies
+        DELTA_CONTRACT_VALUE itself (see StrategyCard.tsx's contractValue param)."""
+        try:
+            from features.delta_exchange_ws import delta_ticker_manager
+            ticker = delta_ticker_manager.get_ticker(symbol)
+            if not ticker:
+                return 0.0
+            return float(ticker.get("mark_price") or 0)
+        except Exception:
+            return 0.0
 
     def _collect_changed_underlyings(self, session: _LiveQuoteSession) -> list[dict]:
         """Pure dict lookup, no I/O — same shape as _collect_changed_ltp, just
@@ -897,6 +921,10 @@ class _LiveQuoteHub:
                     await self._refresh_missing_via_rest()
                 except Exception as exc:
                     log.warning("live quote REST refresh error: %s", exc)
+                try:
+                    await self._refresh_missing_delta_via_rest()
+                except Exception as exc:
+                    log.warning("live quote delta REST refresh error: %s", exc)
                 try:
                     await self._refresh_underlying_quotes()
                 except Exception as exc:
@@ -1026,6 +1054,47 @@ class _LiveQuoteHub:
             ltp = float((info or {}).get("ltp") or 0)
             if ltp > 0:
                 self._rest_ltp_cache[token] = ltp
+
+    async def _refresh_missing_delta_via_rest(self) -> None:
+        """
+        Delta twin of _refresh_missing_via_rest — separate method (not folded
+        into that one) since it must run regardless of which NSE broker is
+        currently "active" (that function's own early-return is about which
+        NSE broker to ask, irrelevant to whether any Delta symbols are
+        subscribed). A Delta symbol (e.g. "C-BTC-58000-040926") never matches
+        active_option_tokens (NSE-only collection), so it's identified by
+        pattern instead — is_crypto_underlying on its parsed underlying.
+        """
+        async with self._lock:
+            all_tokens = set()
+            for s in self._sessions.values():
+                all_tokens |= s.subscribed_tokens
+        if not all_tokens:
+            return
+
+        from features.delta_exchange_ws import delta_ticker_manager
+        from features.delta_exchange_client import _parse_option_symbol
+        from features.delta_event import is_crypto_underlying
+        from features.delta_exchange_client import fetch_option_ticker_rest
+
+        missing_delta_symbols = []
+        for token in all_tokens:
+            underlying = str(_parse_option_symbol(token).get("underlying") or "").strip().upper()
+            if not is_crypto_underlying(underlying):
+                continue
+            if not delta_ticker_manager.get_ticker(token):
+                missing_delta_symbols.append(token)
+        if not missing_delta_symbols:
+            return
+
+        for symbol in missing_delta_symbols:
+            try:
+                ltp = await asyncio.to_thread(fetch_option_ticker_rest, symbol)
+            except Exception as exc:
+                log.debug("live quote delta REST refresh error symbol=%s: %s", symbol, exc)
+                continue
+            if ltp > 0:
+                self._rest_ltp_cache[symbol] = ltp
 
     async def _send_message(self, session: _LiveQuoteSession, message_type: str, data: Any) -> None:
         await session.websocket.send_text(json.dumps({

@@ -752,11 +752,12 @@ def get_delta_exchange_instance(db) -> DeltaExchangeAdapter | None:
 
 
 def _is_delta_doc(doc: dict) -> bool:
-    """Mirrors dhan_broker._is_dhan_doc / flattrade_broker._is_flattrade_doc
-    for symmetry, though Delta's singleton kite_market_config doc (not a
-    broker_configuration doc) means nothing in this codebase actually needs
-    to call this today — kept for the day Delta's credentials move to a
-    per-account store like the other brokers."""
+    """Mirrors dhan_broker._is_dhan_doc / flattrade_broker._is_flattrade_doc.
+    Used against broker_configuration docs (the per-account store, distinct
+    from Delta's older singleton kite_market_config doc — see
+    get_delta_exchange_instance's docstring) by algo.order/crypto_order_
+    router.py's _resolve_delta_adapter and live_order_manager.get_broker_
+    for_trade's Delta branch."""
     name = str(doc.get("broker") or doc.get("name") or "").lower()
     icon = str(doc.get("broker_icon") or "").lower()
     return "delta" in name or "delta" in icon

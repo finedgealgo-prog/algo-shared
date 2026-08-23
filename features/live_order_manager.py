@@ -101,6 +101,27 @@ _ORDER_STATUS_TRIGGER_PENDING = 'TRIGGER_PENDING'
 
 _NFO_TICK_SIZE = 0.05  # NSE F&O tick size
 
+# Per-broker price-rounding grid for _round_to_tick's default — NSE brokers
+# (dhan/kite/flattrade) keep the existing 0.05 grid; Delta gets 0.0, which
+# _round_to_tick already treats as "no grid, just round(price, 2)" (see its
+# own `if tick <= 0` branch) since DeltaExchangeAdapter.place_order/
+# modify_order already round to 8dp themselves before sending — snapping a
+# crypto premium to NSE's 0.05 grid first would silently throw away real
+# precision Delta actually accepts, not protect against anything Delta's own
+# API enforces. Same shape as broker_order_rate_limits.py's per-broker dict
+# (this session's Dhan-order-placement work) — a future broker's real
+# precision just needs an entry here, not a code change at each call site.
+_BROKER_TICK_SIZE: dict[str, float] = {
+    'dhan': _NFO_TICK_SIZE,
+    'kite': _NFO_TICK_SIZE,
+    'flattrade': _NFO_TICK_SIZE,
+    'delta': 0.0,
+}
+
+
+def _resolve_tick_size(broker_type: str) -> float:
+    return _BROKER_TICK_SIZE.get(str(broker_type or '').strip().lower(), _NFO_TICK_SIZE)
+
 
 def _dhan_broker_kwargs_for_leg(db, trade: dict, expiry, strike, option_type) -> dict:
     """
@@ -382,7 +403,18 @@ def _mpp_protection_pct(ltp: float, is_option: bool = True) -> float:
 
 
 def _resolve_exchange(symbol: str = '', trade: dict | None = None, leg: dict | None = None, fallback: str = _NFO) -> str:
-    """Resolve option exchange for order placement. SENSEX options trade on BFO."""
+    """
+    Resolve option exchange for order placement. SENSEX options trade on BFO.
+
+    Delta Exchange trades (ticker/underlying BTC or ETH — see
+    delta_exchange_router.SUPPORTED_UNDERLYINGS) resolve to "" — Delta has no
+    exchange concept (order_brokers/base.py's BrokerAdapter interface
+    documents `exchange: "" for brokers with no exchange concept (e.g.
+    Delta)`) — checked before the NFO/BFO keyword matching below, since none
+    of those keywords would ever appear in a Delta trade's fields and it
+    would otherwise silently fall through to the NFO default, which is wrong
+    for a broker with no exchange concept at all, not just a different one.
+    """
     candidates = [
         (leg or {}).get('exchange'),
         ((leg or {}).get('entry_trade') or {}).get('exchange'),
@@ -393,6 +425,8 @@ def _resolve_exchange(symbol: str = '', trade: dict | None = None, leg: dict | N
         symbol,
     ]
     text = ' '.join(str(item or '').upper() for item in candidates)
+    if 'BTC' in text or 'ETH' in text:
+        return ''
     if 'BFO' in text or 'BSE' in text or 'SENSEX' in text:
         return _BFO
     if 'NFO' in text or 'NSE' in text:
@@ -527,11 +561,35 @@ def _get_leg_entry_buffer(trade: dict, leg_id: str) -> tuple[float, str]:
 # ── broker_orders helpers ─────────────────────────────────────────────────────
 
 def _broker_type_label(broker) -> str:
-    """Return 'flattrade' or 'kite' based on broker instance type."""
+    """
+    Return 'flattrade' / 'dhan' / 'delta' / 'kite' based on broker instance type
+    — used both for broker_orders bookkeeping (_save_broker_order) and, as of
+    the Delta pricing work below, to pick the right tick-size/price-floor/
+    exchange convention for whatever get_broker_for_trade actually resolved.
+
+    Previously only distinguished FlatTradeAdapter, defaulting everything else
+    (including a real DhanAdapter, and now DeltaExchangeAdapter) to 'kite' —
+    harmless for order-placement mechanics (place_broker_order dispatches on
+    the adapter object itself, not this label) but wrong for anything that
+    branches on the label's *value*, which the new pricing-precision lookup
+    below does.
+    """
     try:
         from features.flattrade_broker import FlatTradeAdapter
         if isinstance(broker, FlatTradeAdapter):
             return 'flattrade'
+    except Exception:
+        pass
+    try:
+        from features.dhan_broker import DhanAdapter
+        if isinstance(broker, DhanAdapter):
+            return 'dhan'
+    except Exception:
+        pass
+    try:
+        from features.order_brokers.brokers.delta_exchange import DeltaExchangeAdapter
+        if isinstance(broker, DeltaExchangeAdapter):
+            return 'delta'
     except Exception:
         pass
     return 'kite'
@@ -1686,13 +1744,21 @@ def get_broker_for_trade(db, trade: dict):
     Detects broker type from doc's `name` / `broker_icon` field:
       - "flattrade" in name/icon → FlatTradeAdapter
       - "dhan" in name/icon      → DhanAdapter
+      - "delta" in name/icon     → DeltaExchangeAdapter (api_key/api_secret,
+                                     not access_token — see the Delta branch below)
       - otherwise                → KiteConnect (Zerodha)
 
     Returns None when trade['broker'] is unset or the lookup fails — no fallback
-    to kite_market_config. That collection is feed-data-only; a global "whichever
-    account has enabled=True" default would let one user's trade silently place
-    an order through a *different* user's broker account, so every order-placing
-    trade must carry its own explicit broker_configuration account.
+    to kite_market_config. That collection is feed-data-only (and, for Delta,
+    holds a separate SINGLETON credential set — see order_brokers/brokers/
+    delta_exchange.py's get_delta_exchange_instance's docstring); a global
+    "whichever account has enabled=True" default would let one user's trade
+    silently place an order through a *different* user's broker account, so
+    every order-placing trade must carry its own explicit broker_configuration
+    account — same requirement for Delta as for Dhan/FlatTrade/Kite, resolved
+    the same way (mirrors algo.order/crypto_order_router.py's
+    _resolve_delta_adapter, the equivalent per-account Delta resolver already
+    used by the manual Order Pad path).
     """
     broker_id = str(trade.get('broker') or '').strip()
 
@@ -1701,10 +1767,26 @@ def get_broker_for_trade(db, trade: dict):
             from bson import ObjectId
             from features.flattrade_broker import _is_flattrade_doc, get_flattrade_instance
             from features.dhan_broker import _is_dhan_doc, get_dhan_instance
+            from features.order_brokers.brokers.delta_exchange import DeltaExchangeAdapter, _is_delta_doc
             broker_doc = db._db['broker_configuration'].find_one(
                 {'_id': ObjectId(broker_id)},
-                {'access_token': 1, 'user_id': 1, 'name': 1, 'broker_icon': 1, 'broker_user_id': 1},
+                {
+                    'access_token': 1, 'user_id': 1, 'name': 1, 'broker_icon': 1,
+                    'broker_user_id': 1, 'api_key': 1, 'api_secret': 1,
+                },
             ) or {}
+            # Checked before the access_token-keyed branches below — a Delta doc
+            # has no access_token at all (api_key/api_secret instead), so it would
+            # otherwise fail every access_token check and silently fall through to
+            # the generic Kite branch, attempting to use an empty string as a Kite
+            # access token.
+            if _is_delta_doc(broker_doc):
+                api_key = str(broker_doc.get('api_key') or '').strip()
+                api_secret = str(broker_doc.get('api_secret') or '').strip()
+                if api_key and api_secret:
+                    log.debug('broker=delta trade=%s', str(trade.get('_id') or ''))
+                    return DeltaExchangeAdapter(api_key=api_key, api_secret=api_secret)
+                return None
             access_token = str(broker_doc.get('access_token') or '').strip()
             if access_token and _is_flattrade_doc(broker_doc):
                 user_id = str(broker_doc.get('user_id') or '').strip()
@@ -1901,6 +1983,7 @@ def place_live_entry_order(
         log.warning('[LIVE ORDER] no broker instance for trade=%s', trade_id)
         return {'order_id': '', 'order_type': _ORDER_TYPE_MARKET, 'limit_price': ltp,
                 'trigger_price': 0.0, 'order_status': 'FAILED', 'error': 'no_kite_session'}
+    tick_size = _resolve_tick_size(_broker_type_label(kite))
 
     cfg = _resolve_entry_order_config(leg_cfg)
     position_str = str(leg.get('position') or 'PositionType.Sell')
@@ -2000,11 +2083,12 @@ def place_live_entry_order(
             if not limit_price:
                 is_buy = (txn_type == _TXN_BUY)
                 limit_price = _sl_limit_price(trigger_price, is_sell_position=not is_buy)
-        # Ensure all prices are multiples of NFO tick size (0.05)
+        # Round to the resolved broker's own price grid (NSE: 0.05 tick; Delta:
+        # no grid, just round(price, 2) — see _resolve_tick_size).
         if limit_price > 0:
-            limit_price = _round_to_tick(limit_price, round_up=(txn_type == _TXN_BUY))
+            limit_price = _round_to_tick(limit_price, tick=tick_size, round_up=(txn_type == _TXN_BUY))
         if trigger_price > 0:
-            trigger_price = _round_to_tick(trigger_price, round_up=(txn_type == _TXN_BUY))
+            trigger_price = _round_to_tick(trigger_price, tick=tick_size, round_up=(txn_type == _TXN_BUY))
         if kite_order_type in (_ORDER_TYPE_LIMIT, _ORDER_TYPE_SL):
             order_params['price'] = limit_price
         if kite_order_type == _ORDER_TYPE_SL:
@@ -2152,6 +2236,7 @@ def place_live_exit_order(
     kite = get_broker_for_trade(db, trade)
     if not kite:
         return {'order_id': '', 'order_type': _ORDER_TYPE_MARKET, 'order_status': 'FAILED', 'error': 'no_broker_session'}
+    tick_size = _resolve_tick_size(_broker_type_label(kite))
 
     cfg = _resolve_exit_order_config(leg_cfg)
     position_str = str(leg.get('position') or 'PositionType.Sell')
@@ -2256,11 +2341,13 @@ def place_live_exit_order(
             if not limit_price:
                 # is_sell = position direction; exit for SELL position is BUY
                 limit_price = _sl_limit_price(trigger_price, is_sell_position=is_sell)
-        # Ensure all prices are multiples of NFO tick size (0.05) — FlatTrade rejects otherwise
+        # Round to the resolved broker's own price grid — NSE: 0.05 tick
+        # (FlatTrade rejects otherwise); Delta: no grid, round(price, 2)
+        # (see _resolve_tick_size).
         if limit_price > 0:
-            limit_price = _round_to_tick(limit_price, round_up=(txn_type == _TXN_BUY))
+            limit_price = _round_to_tick(limit_price, tick=tick_size, round_up=(txn_type == _TXN_BUY))
         if trigger_price > 0:
-            trigger_price = _round_to_tick(trigger_price, round_up=(txn_type == _TXN_BUY))
+            trigger_price = _round_to_tick(trigger_price, tick=tick_size, round_up=(txn_type == _TXN_BUY))
         if kite_order_type in (_ORDER_TYPE_LIMIT, _ORDER_TYPE_SL):
             order_params['price'] = limit_price
         if kite_order_type == _ORDER_TYPE_SL:

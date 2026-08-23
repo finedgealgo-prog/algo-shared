@@ -835,6 +835,12 @@ def resolve_trade_leg_configs(trade: dict) -> dict[str, dict]:
             leg_id = str(cfg.get('id') or '').strip()
             if leg_id:
                 merged[leg_id] = cfg
+            else:
+                log.warning(
+                    'ListOfLegConfigs entry missing "id" for trade=%s — SL/Target/TrailSL '
+                    'cannot be tracked for this leg (InstrumentKind=%s StrikeParameter=%s)',
+                    trade.get('_id'), cfg.get('InstrumentKind'), cfg.get('StrikeParameter'),
+                )
 
     # Handle IdleLegConfigs — supports both dict {"callLeg1": {...}} and list [{id: ...}] formats
     for idle_src in (
@@ -1145,6 +1151,7 @@ def compute_strategy_mtm(
             'position': 1, 'quantity': 1, 'lot_size': 1,
             'entry_trade': 1, 'exit_trade': 1, 'last_saw_price': 1,
             'strike': 1, 'option': 1, 'option_type': 1, 'token': 1, 'symbol': 1,
+            'ticker': 1,
         },
     ))
 
@@ -1162,6 +1169,8 @@ def compute_strategy_mtm(
         # })
 
         pass
+    from features.delta_event import normalize_crypto_underlying
+    from features.delta_exchange_client import DELTA_CONTRACT_VALUE
     for doc in history_docs:
         entry_trade = doc.get('entry_trade') if isinstance(doc.get('entry_trade'), dict) else {}
         if not entry_trade:
@@ -1171,7 +1180,20 @@ def compute_strategy_mtm(
         entry_price  = safe_float(entry_trade.get('price') or entry_trade.get('trigger_price'))
         lot_size     = safe_int(doc.get('lot_size'), 1)
         lots         = safe_int(doc.get('quantity') or entry_trade.get('quantity'))
-        qty          = max(0, lots) * max(1, lot_size)
+        # CRYPTO BUGFIX: a Delta leg's own `lot_size` field is spurious NSE-carryover
+        # (a stale index lot-size-table lookup at strategy-activation time, not a real
+        # Delta contract multiplier — confirmed against the `lot_sizes` collection, same
+        # bug already fixed in utils/strategyLegPnl.ts's legQty() on the frontend). `lots`
+        # (doc.quantity) already IS the true traded contract count for a crypto leg — the
+        # *max(1, lot_size) below was inflating qty by that stale factor (e.g. 75x for a
+        # BTC leg carrying an old NIFTY-range lot_size), which fed straight into the
+        # Overall SL/Target MTM trigger and every broker-level SL check this function
+        # backs — silently squaring off (or failing to square off) a crypto strategy at
+        # the wrong real $ MTM. NSE legs are unaffected: lot_size there is the real,
+        # correct per-lot contract count, so qty must still be lots * lot_size for them.
+        crypto_underlying = normalize_crypto_underlying(str(doc.get('ticker') or ''))
+        contract_value = DELTA_CONTRACT_VALUE.get(crypto_underlying, 1.0) if crypto_underlying else 1.0
+        qty = max(0, lots) if crypto_underlying else max(0, lots) * max(1, lot_size)
 
         if entry_price <= 0 or qty <= 0 or not leg_id:
             continue
@@ -1193,7 +1215,11 @@ def compute_strategy_mtm(
                 or doc.get('last_saw_price')
             )
 
-        pnl = ((entry_price - current_price) if sell else (current_price - entry_price)) * qty
+        # entry_trade.price/current_price are raw Delta points for a crypto leg
+        # (see delta_event._get_delta_ltp's comment) — a real $ PnL needs the
+        # DELTA_CONTRACT_VALUE factor applied here; NSE legs are already $. (crypto_underlying/
+        # contract_value computed above, alongside qty — see that comment for why.)
+        pnl = ((entry_price - current_price) if sell else (current_price - entry_price)) * qty * contract_value
         total_mtm += pnl
         if SHOW_PRINT_STATEMENT:
             # print('[MTM LEG]', {

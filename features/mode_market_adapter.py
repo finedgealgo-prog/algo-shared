@@ -18,10 +18,36 @@ from __future__ import annotations
 
 from typing import Any
 
-from features import algo_backtest_event, fast_forward_event, live_event
+from features import algo_backtest_event, delta_event, fast_forward_event, live_event
+from features.delta_event import is_crypto_underlying
 
 
-def resolve_market_event_adapter(activation_mode: str | None = None):
+def _is_delta_trade(trade: dict | None) -> bool:
+    # Real trade docs store "BTCUSD"/"ETHUSD" in ticker/Ticker (confirmed from
+    # a live activated trade), not the bare "BTC"/"ETH" Delta's own API params
+    # use — is_crypto_underlying (delta_event.py) is the single normalizer
+    # every Delta-detection check in this codebase must go through, not a
+    # local exact-match copy (an earlier exact-match version of this function
+    # silently never matched any real trade because of exactly this gap).
+    return is_crypto_underlying(
+        (trade or {}).get('ticker')
+        or ((trade or {}).get('config') or {}).get('Ticker')
+        or ((trade or {}).get('strategy') or {}).get('Ticker')
+        or ''
+    )
+
+
+def resolve_market_event_adapter(activation_mode: str | None = None, trade: dict | None = None):
+    """
+    trade is optional and additive — every existing call site that only
+    passes activation_mode is unaffected (Delta detection simply can't fire
+    without a trade to inspect, so it silently falls through to the existing
+    mode-only resolution exactly as before this parameter existed).
+    """
+    if trade is not None and _is_delta_trade(trade):
+        normalized_mode = str(activation_mode or '').strip()
+        if normalized_mode in ('live', 'fast-forward', 'forward-test'):
+            return delta_event
     normalized_mode = str(activation_mode or 'algo-backtest').strip() or 'algo-backtest'
     if normalized_mode == 'live':
         return live_event
@@ -146,11 +172,14 @@ def resolve_pending_entry_snapshot_for_mode(
     *,
     now_ts: str,
 ) -> dict:
-    # Both live and fast-forward use the same live resolver.
+    # Both live and fast-forward use the same live resolver (Delta trades route to
+    # delta_event's twin of it — see resolve_market_event_adapter's trade-aware
+    # dispatch above; NSE trades are completely unaffected, same live_event as before).
     # Order placement is the only difference — handled separately in execution_socket.py.
     activation_mode = str(trade.get('activation_mode') or '').strip()
     if activation_mode in ('live', 'fast-forward', 'forward-test'):
-        resolver = getattr(live_event, 'resolve_live_pending_entry_snapshot', None)
+        adapter = resolve_market_event_adapter(activation_mode, trade)
+        resolver = getattr(adapter, 'resolve_live_pending_entry_snapshot', None)
         if callable(resolver):
             return resolver(db, trade, leg_cfg, now_ts=now_ts) or {}
     return {}
@@ -163,11 +192,14 @@ def resolve_entry_execution_payload_for_mode(
     *,
     now_ts: str,
 ) -> dict:
-    # Both live and fast-forward use the same live resolver.
+    # Both live and fast-forward use the same live resolver (Delta trades route to
+    # delta_event's twin of it — see resolve_market_event_adapter's trade-aware
+    # dispatch above; NSE trades are completely unaffected, same live_event as before).
     # Order placement is the only difference — handled separately in execution_socket.py.
     activation_mode = str(trade.get('activation_mode') or '').strip()
     if activation_mode in ('live', 'fast-forward', 'forward-test'):
-        resolver = getattr(live_event, 'resolve_live_entry_execution_payload', None)
+        adapter = resolve_market_event_adapter(activation_mode, trade)
+        resolver = getattr(adapter, 'resolve_live_entry_execution_payload', None)
         if callable(resolver):
             return resolver(db, trade, leg, now_ts=now_ts) or {}
     return {}

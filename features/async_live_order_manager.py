@@ -54,6 +54,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import threading
 
 from features.async_mongo import get_async_db
 from features.mongo_data import MongoData
@@ -350,3 +352,106 @@ async def async_place_live_entry_order(
             'order_id': '', 'order_type': dhan_order_type, 'limit_price': limit_price,
             'trigger_price': trigger_price, 'order_status': 'FAILED', 'error': str(exc),
         }
+
+
+# ── Sync bridge — for wiring into the existing (unchanged) sync entry pipeline ──
+#
+# The full live entry pipeline (_try_enter_pending_leg / _build_mode_entry_order_payload
+# in execution_socket.py / live_order_manager.py) stays exactly as it is today —
+# sync, running inside live_tick_dispatcher.py's proven 90-worker ThreadPoolExecutor.
+# Rewriting THAT whole pipeline to native async (mirroring async_entry_engine.py's
+# fast-forward architecture) is real-money-critical, much larger surface area, and
+# deliberately NOT attempted in this pass — see this module's docstring.
+#
+# What this bridge gives the existing sync pipeline: the ONE call proven to matter
+# most for latency (the actual broker HTTP request) now goes through async_dhan_order's
+# native async client — no per-call thread-pool dispatch through algo.order's own
+# executor, no second internal HTTP hop through algo.order at all — while every other
+# already-proven, already-tested piece of the entry pipeline is completely untouched.
+#
+# Gated behind ASYNC_LIVE_ENTRY_ENABLED (default OFF, same convention as
+# async_entry_engine.py's ASYNC_FAST_FORWARD_ENTRY_ENABLED) — this is real broker
+# order placement for real money and has not yet been exercised against a live Dhan
+# account from this environment. Flip the flag on only after placing at least one
+# real (small-size) test order through it and confirming order_id/fill/status all
+# match what the sync path would have produced for the same inputs.
+
+_bridge_loop: asyncio.AbstractEventLoop | None = None
+_bridge_loop_lock = threading.Lock()
+
+
+def _env_flag_enabled(name: str, default: bool = False) -> bool:
+    raw = str(os.getenv(name, '')).strip().lower()
+    if not raw:
+        return default
+    return raw in {'1', 'true', 'yes', 'on'}
+
+
+def async_live_entry_enabled() -> bool:
+    return _env_flag_enabled('ASYNC_LIVE_ENTRY_ENABLED', default=False)
+
+
+def _get_bridge_loop() -> asyncio.AbstractEventLoop:
+    global _bridge_loop
+    if _bridge_loop is None:
+        with _bridge_loop_lock:
+            if _bridge_loop is None:
+                new_loop = asyncio.new_event_loop()
+
+                def _run() -> None:
+                    asyncio.set_event_loop(new_loop)
+                    new_loop.run_forever()
+
+                threading.Thread(target=_run, daemon=True, name='async_live_order_bridge_loop').start()
+                _bridge_loop = new_loop
+    return _bridge_loop
+
+
+def place_live_entry_order_async_bridge(
+    trade: dict,
+    leg: dict,
+    leg_cfg: dict,
+    symbol: str,
+    qty: int,
+    ltp: float,
+    force_order_type: str = '',
+    force_limit_price: float = 0.0,
+    force_trigger_price: float = 0.0,
+    timeout_seconds: float = 15.0,
+) -> dict | None:
+    """
+    Sync-callable entry point for execution_socket.py's existing (unchanged)
+    sync entry pipeline — schedules async_place_live_entry_order onto this
+    module's dedicated event loop and blocks the calling thread pool worker
+    until it finishes, same "block until done" contract
+    live_tick_dispatcher._run_momentum_for_live_ff already uses for Phase 1.
+
+    Returns None (never raises) on any bridge-level failure (timeout, broker
+    resolution returning 'not_dhan_broker', event-loop scheduling error) —
+    caller must treat None exactly like "this path doesn't apply, use the
+    sync place_live_entry_order() instead," not as an order failure. A
+    genuine order failure still returns the normal
+    {'order_status': 'FAILED', ...} dict, same contract as the sync function.
+    """
+    # Only 'not_dhan_broker' means "this path doesn't apply" — every other error
+    # value (not_live_mode, no_symbol, mpp_price_unavailable, FAILED from a real
+    # broker rejection, etc.) is a genuine result the sync path would also have
+    # produced, and must be returned as-is, not treated as a fallback signal.
+    _fallback_errors = {'not_dhan_broker'}
+    try:
+        loop = _get_bridge_loop()
+        future = asyncio.run_coroutine_threadsafe(
+            async_place_live_entry_order(
+                trade, leg, leg_cfg, symbol, qty, ltp,
+                force_order_type, force_limit_price, force_trigger_price,
+            ),
+            loop,
+        )
+        result = future.result(timeout=timeout_seconds)
+    except Exception as exc:
+        log.error('[ASYNC LIVE ORDER BRIDGE] error trade=%s leg=%s: %s',
+                   str(trade.get('_id') or ''), str(leg.get('id') or ''), exc)
+        return None
+    if result.get('error') in _fallback_errors:
+        return None
+    return result

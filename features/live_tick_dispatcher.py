@@ -204,21 +204,57 @@ def _process_one_trade_momentum(
             (trade.get('config') or {}).get('Ticker')
             or trade.get('ticker') or ''
         ).strip().upper()
-        try:
-            lot_size = db.get_lot_size(trade_date, underlying)
-        except Exception:
-            lot_size = 75
+        from features.delta_event import is_crypto_underlying
+        if is_crypto_underlying(underlying):
+            # CRYPTO BUGFIX: db.get_lot_size only knows NSE's lot-size table — a Delta
+            # underlying always misses it, falling into the `except` branch below and
+            # persisting the NSE fallback (75) as this leg's own lot_size at entry.
+            # Every downstream qty=quantity*lot_size read then treats the position as
+            # 75x larger than it actually is. A Delta leg's real lot size is always 1 —
+            # quantity IS the true traded contract count already (see
+            # strategyLegPnl.ts's legQty() / execution_socket.py's identical fix).
+            lot_size = 1
+        else:
+            try:
+                lot_size = db.get_lot_size(trade_date, underlying)
+            except Exception:
+                lot_size = 75
 
-        # Build index_spot_doc from Kite spot_map for live/FF
-        index_spot_doc: dict = {}
-        kite_spot = float(spot_map.get(underlying) or 0)
-        if kite_spot > 0:
-            index_spot_doc = {
-                'underlying': underlying,
-                'spot_price': kite_spot,
-                'timestamp': now_ts,
-                'source': 'kite_live',
-            }
+        # Delta Exchange (crypto) trades build their own ltp_map/index_spot_doc here,
+        # isolated to this one trade's already-exception-wrapped scope — the ltp_map/
+        # spot_map passed in from _run_momentum_for_live_ff is always NSE data
+        # (broker_ticker_manager, Dhan/Kite only), which would never contain a Delta
+        # symbol's price. This deliberately does NOT touch broker_ticker_manager or
+        # _run_momentum_for_live_ff's own NSE-building logic — narrower and lower-risk
+        # than making that singleton multi-feed-aware, and sufficient for momentum
+        # entries to actually fire for a Delta trade: only this one trade's own
+        # processing is affected, every other (NSE) trade in the same batch is
+        # completely unchanged.
+        from features.delta_event import normalize_crypto_underlying
+        delta_underlying = normalize_crypto_underlying(underlying)
+        if delta_underlying:
+            from features.delta_event import build_momentum_ltp_map, get_spot_price as _delta_spot_price
+            ltp_map = build_momentum_ltp_map(delta_underlying)
+            index_spot_doc = {}
+            delta_spot = _delta_spot_price(delta_underlying)
+            if delta_spot > 0:
+                index_spot_doc = {
+                    'underlying': delta_underlying,
+                    'spot_price': delta_spot,
+                    'timestamp': now_ts,
+                    'source': 'delta_live',
+                }
+        else:
+            # Build index_spot_doc from Kite spot_map for live/FF
+            index_spot_doc = {}
+            kite_spot = float(spot_map.get(underlying) or 0)
+            if kite_spot > 0:
+                index_spot_doc = {
+                    'underlying': underlying,
+                    'spot_price': kite_spot,
+                    'timestamp': now_ts,
+                    'source': 'kite_live',
+                }
 
         entered_ids = _process_momentum_pending_feature_legs(
             db, trade, chain_col, trade_date, now_ts, lot_size,
@@ -267,13 +303,30 @@ def _run_momentum_for_live_ff(
     except Exception:
         pass
 
-    trade_ids = [
-        str(record.get('_id') or '').strip()
-        for record in (records or [])
-        if str(record.get('_id') or '').strip()
-    ]
-    if not trade_ids:
-        return
+    # Split crypto (Delta Exchange) trades out from the rest — the async
+    # engine (async_entry_engine.py) has no Delta/crypto handling at all: its
+    # index_spot_doc/ltp_map only ever come from Kite/NSE data (spot_map),
+    # which never contains a BTCUSD/crypto symbol's price. Routing a crypto
+    # trade through it means its pending-entry/momentum/reentry queue can
+    # never resolve a real price, so the leg gets queued and then silently
+    # stuck forever (SL/Target exit-checks on already-open legs are a
+    # separate, unaffected code path — that's why crypto exits kept working
+    # while queued entries/reentries never converted). Crypto trades always
+    # use the sync path below regardless of the async flag.
+    from features.delta_event import is_crypto_underlying
+    crypto_trade_ids: list[str] = []
+    other_trade_ids: list[str] = []
+    for record in (records or []):
+        tid = str(record.get('_id') or '').strip()
+        if not tid:
+            continue
+        underlying = str(
+            (record.get('config') or {}).get('Ticker') or record.get('ticker') or ''
+        ).strip().upper()
+        if is_crypto_underlying(underlying):
+            crypto_trade_ids.append(tid)
+        else:
+            other_trade_ids.append(tid)
 
     # Phase 1 of the async migration (see
     # /home/ashok-innoppl/.claude/plans/golden-dazzling-garden.md) — routes
@@ -281,14 +334,18 @@ def _run_momentum_for_live_ff(
     # asyncio.to_thread for broker/chain I/O) instead of the ThreadPoolExecutor
     # below. live/forward-test are untouched. Default off — flip
     # ASYNC_FAST_FORWARD_ENTRY_ENABLED=true to test.
-    if activation_mode == 'fast-forward':
+    if activation_mode == 'fast-forward' and other_trade_ids:
         try:
             from features.async_entry_engine import async_fast_forward_enabled, run_fast_forward_batch
             if async_fast_forward_enabled():
-                run_fast_forward_batch(trade_ids, trade_date, now_ts, ltp_map, spot_map)
-                return
+                run_fast_forward_batch(other_trade_ids, trade_date, now_ts, ltp_map, spot_map)
+                other_trade_ids = []
         except Exception as exc:
             logger.error('async fast-forward path errored, falling back to sync path: %s', exc)
+
+    trade_ids = crypto_trade_ids + other_trade_ids
+    if not trade_ids:
+        return
 
     if len(trade_ids) == 1:
         # Skip the thread-pool overhead for the common single-trade case.

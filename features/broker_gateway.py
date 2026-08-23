@@ -299,48 +299,74 @@ _DHAN_QUOTE_GATE_COLLECTION = "dhan_quote_rate_gate"
 _DHAN_QUOTE_GATE_ID = "clock"
 
 
-def _claim_dhan_slot(min_interval: float) -> tuple[bool, float]:
+def _dhan_gate_id(client_id: str = "") -> str:
     """
-    Attempt to atomically claim the next Dhan quote slot against the shared
-    Mongo-backed clock. Returns (claimed, last_call_at) — last_call_at is this
-    call's own claim time if claimed, otherwise whichever process currently
-    holds the most recent slot (so the caller can compute an exact retry wait
-    instead of busy-polling on a fixed interval).
+    Per-account gate key. Dhan's quote rate limit is per-account (per
+    client_id), not a platform-wide budget — two different users' Dhan
+    accounts don't compete for the same 1 req/sec allowance. Originally
+    this gate was a single shared "clock" doc (see the 2026-07-16 429-storm
+    history below _DHAN_QUOTE_MIN_INTERVAL's definition) because at the
+    time every caller shared one account; as this platform scales to many
+    users each with their own Dhan account, serializing all of them onto
+    one clock is unnecessarily conservative — 1000 different accounts'
+    quote calls would needlessly queue behind each other for no reason
+    Dhan's own API would ever enforce.
+
+    Falls back to the original "clock" id when client_id is unknown/empty
+    (a caller that hasn't been updated to pass it yet, or a genuinely
+    shared/platform-level call) — same behavior as before this change,
+    not a regression for any caller that doesn't pass client_id.
+    """
+    cid = str(client_id or "").strip()
+    return f"clock:{cid}" if cid else _DHAN_QUOTE_GATE_ID
+
+
+def _claim_dhan_slot(min_interval: float, client_id: str = "") -> tuple[bool, float]:
+    """
+    Attempt to atomically claim the next Dhan quote slot against this
+    account's Mongo-backed clock (see _dhan_gate_id). Returns (claimed,
+    last_call_at) — last_call_at is this call's own claim time if claimed,
+    otherwise whichever process currently holds the most recent slot (so
+    the caller can compute an exact retry wait instead of busy-polling on
+    a fixed interval).
     """
     from features.mongo_data import MongoData  # type: ignore
 
+    gate_id = _dhan_gate_id(client_id)
     now = time.time()
     coll = MongoData()._db[_DHAN_QUOTE_GATE_COLLECTION]
     updated = coll.find_one_and_update(
-        {"_id": _DHAN_QUOTE_GATE_ID, "last_call_at": {"$lte": now - min_interval}},
+        {"_id": gate_id, "last_call_at": {"$lte": now - min_interval}},
         {"$set": {"last_call_at": now}},
     )
     if updated is not None:
         return True, now
     try:
-        coll.insert_one({"_id": _DHAN_QUOTE_GATE_ID, "last_call_at": now})
+        coll.insert_one({"_id": gate_id, "last_call_at": now})
         return True, now
     except Exception:
         pass  # doc already exists (this call or another process lost the race) — fall through
-    existing = coll.find_one({"_id": _DHAN_QUOTE_GATE_ID}, {"last_call_at": 1})
+    existing = coll.find_one({"_id": gate_id}, {"last_call_at": 1})
     return False, float((existing or {}).get("last_call_at") or now)
 
 
-def wait_for_dhan_slot(min_interval: float = _DHAN_QUOTE_MIN_INTERVAL) -> None:
+def wait_for_dhan_slot(min_interval: float = _DHAN_QUOTE_MIN_INTERVAL, client_id: str = "") -> None:
     """
-    Block until the shared Dhan rate-gate clock (Mongo-backed, cross-process —
-    see _claim_dhan_slot) has a free slot, then claim it.
+    Block until this account's Dhan rate-gate clock (Mongo-backed,
+    cross-process, per client_id — see _claim_dhan_slot) has a free slot,
+    then claim it.
 
     Same clock as dhan_quote_post() above, but blocking instead of
     skip-on-miss — for callers that need the call to eventually succeed
     (e.g. historical-data backfills) rather than callers that are fine
     falling back to a cached value (live quote polling). Use this so
-    non-quote Dhan REST calls line up on the *same* clock as the quote
-    pollers instead of running their own independent sleep() and 429-ing
-    each other, which is the exact failure mode this gate was built for.
+    non-quote Dhan REST calls line up on the *same per-account* clock as
+    the quote pollers instead of running their own independent sleep() and
+    429-ing each other, which is the exact failure mode this gate was
+    built for.
     """
     while True:
-        claimed, last_call_at = _claim_dhan_slot(min_interval)
+        claimed, last_call_at = _claim_dhan_slot(min_interval, client_id)
         if claimed:
             return
         remaining = min_interval - (time.time() - last_call_at)
@@ -364,15 +390,16 @@ def _dhan_quote_http(req_body: dict, access_token: str, client_id: str, timeout:
 
 def dhan_quote_post(req_body: dict, access_token: str, client_id: str, timeout: float = 15.0):
     """
-    POST to Dhan's /v2/marketfeed/quote, globally throttled across every
-    caller in every service (see _claim_dhan_slot — the clock is Mongo-backed,
-    not process-local). Returns None (never raises, never blocks) if called
-    too soon after the last call anywhere in the app — callers already fall
-    back to their own last-good cache for that case, which costs nothing and
-    is strictly better than burning the shared rate-limit budget on a call
-    likely to 429 anyway.
+    POST to Dhan's /v2/marketfeed/quote, throttled per Dhan account
+    (client_id) across every caller in every service (see _claim_dhan_slot —
+    the clock is Mongo-backed, not process-local, and keyed per account —
+    see _dhan_gate_id). Returns None (never raises, never blocks) if called
+    too soon after the last call for THIS account anywhere in the app —
+    callers already fall back to their own last-good cache for that case,
+    which costs nothing and is strictly better than burning that account's
+    rate-limit budget on a call likely to 429 anyway.
     """
-    claimed, _ = _claim_dhan_slot(_DHAN_QUOTE_MIN_INTERVAL)
+    claimed, _ = _claim_dhan_slot(_DHAN_QUOTE_MIN_INTERVAL, client_id)
     if not claimed:
         return None
     return _dhan_quote_http(req_body, access_token, client_id, timeout)
@@ -380,16 +407,17 @@ def dhan_quote_post(req_body: dict, access_token: str, client_id: str, timeout: 
 
 def dhan_quote_post_blocking(req_body: dict, access_token: str, client_id: str, timeout: float = 15.0):
     """
-    Same call as dhan_quote_post(), but waits for the shared rate-gate slot
-    instead of skipping when busy — for callers where a skip means "this
-    request just lost its data", not "fall back to a cache". A request that
-    fetches the index spot then immediately fetches the whole option chain
-    (see api.py's get_live_greeks_chain) makes two dhan_quote_post() calls
-    within the same handler, microseconds apart — far under the 1.05s gate —
-    so the second one always lost the race and the entire chain rendered as
-    ltp=0 on every single load, not just under real rate-limit contention.
+    Same call as dhan_quote_post(), but waits for this account's rate-gate
+    slot instead of skipping when busy — for callers where a skip means
+    "this request just lost its data", not "fall back to a cache". A
+    request that fetches the index spot then immediately fetches the whole
+    option chain (see api.py's get_live_greeks_chain) makes two
+    dhan_quote_post() calls within the same handler, microseconds apart —
+    far under the 1.05s gate — so the second one always lost the race and
+    the entire chain rendered as ltp=0 on every single load, not just under
+    real rate-limit contention.
     """
-    wait_for_dhan_slot()
+    wait_for_dhan_slot(client_id=client_id)
     return _dhan_quote_http(req_body, access_token, client_id, timeout)
 
 

@@ -374,6 +374,16 @@ def _resolve_expiry(date_str: str, kind: str, expiries: list,
         else:   # NextWeekly — skip current week expiry, take next one
             return available[1] if len(available) > 1 else (available[0] if available else (expiries[0] if expiries else None))
 
+    if kind in ("ExpiryType.Today", "ExpiryType.Tomorrow"):
+        # Delta Exchange (BTCUSD/ETHUSD) options expire daily — same shape as
+        # Weekly/NextWeekly above, just aliased for the crypto UI's wording.
+        available = [e for e in expiries if e >= date_str]
+
+        if kind == "ExpiryType.Today":
+            return available[0] if available else (expiries[0] if expiries else None)
+        else:   # Tomorrow — skip today's expiry, take the next one
+            return available[1] if len(available) > 1 else (available[0] if available else (expiries[0] if expiries else None))
+
     cur_mo = date_str[:7]
     # Monthly: last expiry in current month that is >= trading date
     this   = [e for e in expiries if e[:7] == cur_mo and e >= date_str]

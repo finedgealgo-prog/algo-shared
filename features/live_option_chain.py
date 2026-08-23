@@ -972,17 +972,33 @@ def select_strike_live(
     spot_price: float,
     underlying: str,
     leg_id: str = '',
+    atm_step_override: int | None = None,
+    atm_strike_override: float | None = None,
 ) -> dict | None:
     """
     Select a strike from the live chain based on entry_kind.
     Returns {'strike', 'ltp', 'token', 'symbol', 'meta'} or None.
+
+    atm_step_override / atm_strike_override: for underlyings _atm_step's
+    _STRIKE_STEP_MAP doesn't know (anything outside NIFTY/BANKNIFTY/
+    FINNIFTY/MIDCPNIFTY/SENSEX/BANKEX — e.g. Delta Exchange's BTC/ETH,
+    whose real strike interval varies by price level, not a fixed NSE-style
+    constant), _atm_step's silent `100` default would select a nonexistent
+    or wrong strike. Every one of the 8 selection algorithms below is
+    otherwise a pure function of the chain rows + step/atm — no other
+    NSE-specific assumption — so a caller that already knows its own
+    chain's real step/atm (e.g. from the chain-builder's own computed
+    atm_strike/strike_interval fields) can pass them straight through here
+    instead of this function re-deriving (and, for a non-NSE underlying,
+    mis-deriving) them itself. None (the default) preserves the exact
+    existing NSE behavior for every current caller.
     """
     opt      = option_type.upper()
     rows     = chain.get(opt, [])
     ce_rows  = chain.get('CE', [])
     pe_rows  = chain.get('PE', [])
-    step     = _atm_step(underlying)
-    atm      = _atm_from_spot(spot_price, underlying)
+    step     = atm_step_override if atm_step_override else _atm_step(underlying)
+    atm      = atm_strike_override if atm_strike_override else _atm_from_spot(spot_price, underlying)
     sp       = _parse_sp(strike_param_raw)
 
     if not rows:
@@ -1011,6 +1027,10 @@ def select_strike_live(
         return {
             'strike': _safe_float(row.get('strike')),
             'ltp':    _safe_float(row.get('ltp')),
+            # Only present on a crypto (Delta) chain row (see delta_exchange_client._leg_row)
+            # — the unscaled points quote, 0.0 for an NSE row where it doesn't exist. Callers
+            # that want the points-not-$ convention read this in preference to 'ltp'.
+            'mark_raw': _safe_float(row.get('mark_raw')),
             'token':  str(row.get('token') or ''),
             'symbol': str(row.get('symbol') or ''),
             'iv':     _safe_float(row.get('iv')),
@@ -1120,17 +1140,28 @@ def select_strike_live(
         entry_print(f'[LIVE SELECT] leg={leg_id} method=AtmMultiplier atm={atm} mult={multiplier} pct={pct:+.4g}% → strike={final_str}')
         return _result(row, {'atm_strike': atm, 'multiplier': multiplier})
 
+    # A crypto (Delta) row's mark_raw is the points value a user actually reads off
+    # the chain and types into StrikeParameter (e.g. "15") — Delta's own quoted
+    # premium. row['ltp'] is that same premium scaled down by contract_value
+    # (0.001 BTC / 0.01 ETH), always well under $1, so matching a typed target like
+    # 15/45/65 against 'ltp' can never land near the intended strike — effectively
+    # picks whatever's mathematically closest to zero. mark_raw is 0.0 (falsy) on
+    # an NSE row, where 'ltp' already IS the real per-contract price — falls back
+    # to it there, so NSE matching is unchanged.
+    def _match_price(r: dict) -> float:
+        return _safe_float(r.get('mark_raw')) or _safe_float(r.get('ltp'))
+
     # ── PremiumRange ──────────────────────────────────────────────────────────
     if 'PremiumRange' in entry_kind:
         lower = _safe_float(sp.get('LowerRange') or 0)
         upper = _safe_float(sp.get('UpperRange') or 0)
         mid   = (lower + upper) / 2
-        valid = [r for r in rows if lower <= _safe_float(r.get('ltp')) <= upper]
+        valid = [r for r in rows if lower <= _match_price(r) <= upper]
         if not valid:
             entry_print(f'[LIVE SELECT] leg={leg_id} method=PremiumRange no strikes in [{lower},{upper}] — skipped')
             return None
-        row = min(valid, key=lambda r: abs(_safe_float(r.get('ltp')) - mid))
-        entry_print(f'[LIVE SELECT] leg={leg_id} method=PremiumRange [{lower},{upper}] mid={mid} → strike={row.get("strike")} ltp={row.get("ltp")}')
+        row = min(valid, key=lambda r: abs(_match_price(r) - mid))
+        entry_print(f'[LIVE SELECT] leg={leg_id} method=PremiumRange [{lower},{upper}] mid={mid} → strike={row.get("strike")} ltp={_match_price(row)}')
         return _result(row, {'lower_range': lower, 'upper_range': upper})
 
     # ── PremiumGEQ / PremiumLTE / Premium ─────────────────────────────────────
@@ -1142,14 +1173,14 @@ def select_strike_live(
         is_closest = not is_geq and not is_lte  # plain EntryByPremium → Closest Premium
 
         if is_closest:
-            # pick the strike whose ltp is absolutely nearest to target (above OR below)
+            # pick the strike whose price is absolutely nearest to target (above OR below)
             below = sorted(
-                [r for r in rows if _safe_float(r.get('ltp')) <= target_val],
-                key=lambda r: _safe_float(r.get('ltp')), reverse=True
+                [r for r in rows if _match_price(r) <= target_val],
+                key=lambda r: _match_price(r), reverse=True
             )
             above = sorted(
-                [r for r in rows if _safe_float(r.get('ltp')) >= target_val],
-                key=lambda r: _safe_float(r.get('ltp'))
+                [r for r in rows if _match_price(r) >= target_val],
+                key=lambda r: _match_price(r)
             )
             b = below[0] if below else None
             a = above[0] if above else None
@@ -1161,30 +1192,30 @@ def select_strike_live(
             elif not a:
                 row = b
             else:
-                diff_b = abs(_safe_float(b.get('ltp')) - target_val)
-                diff_a = abs(_safe_float(a.get('ltp')) - target_val)
+                diff_b = abs(_match_price(b) - target_val)
+                diff_a = abs(_match_price(a) - target_val)
                 row = b if diff_b <= diff_a else a  # on tie pick below (conservative)
-            entry_print(f'[LIVE SELECT] leg={leg_id} method=ClosestPremium target={target_val} → strike={row.get("strike")} ltp={row.get("ltp")} diff={round(abs(_safe_float(row.get("ltp")) - target_val), 2)}')
+            entry_print(f'[LIVE SELECT] leg={leg_id} method=ClosestPremium target={target_val} → strike={row.get("strike")} price={_match_price(row)} diff={round(abs(_match_price(row) - target_val), 2)}')
         elif is_geq:
             candidates = sorted(
-                [r for r in rows if _safe_float(r.get('ltp')) >= target_val],
-                key=lambda r: _safe_float(r.get('ltp'))
+                [r for r in rows if _match_price(r) >= target_val],
+                key=lambda r: _match_price(r)
             )
             if not candidates:
                 entry_print(f'[LIVE SELECT] leg={leg_id} method=Premium no strike ≥ {target_val} — skipped')
                 return None
             row = candidates[0]
-            entry_print(f'[LIVE SELECT] leg={leg_id} method=Premium ≥{target_val} → strike={row.get("strike")} ltp={row.get("ltp")}')
+            entry_print(f'[LIVE SELECT] leg={leg_id} method=Premium ≥{target_val} → strike={row.get("strike")} price={_match_price(row)}')
         else:
             candidates = sorted(
-                [r for r in rows if _safe_float(r.get('ltp')) <= target_val],
-                key=lambda r: _safe_float(r.get('ltp')), reverse=True
+                [r for r in rows if _match_price(r) <= target_val],
+                key=lambda r: _match_price(r), reverse=True
             )
             if not candidates:
                 entry_print(f'[LIVE SELECT] leg={leg_id} method=Premium no strike ≤ {target_val} — skipped')
                 return None
             row = candidates[0]
-            entry_print(f'[LIVE SELECT] leg={leg_id} method=Premium ≤{target_val} → strike={row.get("strike")} ltp={row.get("ltp")}')
+            entry_print(f'[LIVE SELECT] leg={leg_id} method=Premium ≤{target_val} → strike={row.get("strike")} price={_match_price(row)}')
         return _result(row)
 
     # ── DeltaRange ────────────────────────────────────────────────────────────

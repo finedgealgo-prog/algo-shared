@@ -98,6 +98,60 @@ def _get_active_ticker_manager():
     return broker_ticker_manager
 
 
+def _build_crypto_tick_additions(db: MongoData, activation_mode: str) -> tuple[dict[str, float], dict[str, float]]:
+    """
+    Delta (crypto) equivalent of reading _tm.ltp_map/spot_map above — this
+    loop's only price source (_get_active_ticker_manager -> broker_ticker_
+    manager) is NSE-only (Dhan/Kite), so a BTC/ETH position's MTM never
+    reaches the frontend even after entry succeeds: no error, just an
+    absent key, since a Delta leg's token is a Delta symbol string that
+    NSE's ticker never subscribes to.
+
+    Returns (ltp_map_additions, spot_map_additions) to merge into the
+    existing NSE dicts — additive only, this never removes or overrides an
+    NSE entry, so NSE behavior when its own market is open is unaffected.
+    Deliberately does NOT force any NSE-market-hours check here: this only
+    ever ADDS crypto keys drawn from currently-open crypto positions, so
+    "only the open market's data should appear" already falls out naturally
+    — NSE keys simply stay empty/absent whenever broker_ticker_manager has
+    nothing (e.g. NSE closed), same as before this function existed, while
+    crypto keys are populated whenever a crypto position is actually open,
+    since Delta trades 24/7 regardless of the wall-clock hour.
+    """
+    ltp_additions: dict[str, float] = {}
+    spot_additions: dict[str, float] = {}
+    try:
+        from features.delta_event import build_momentum_ltp_map, get_spot_price, normalize_crypto_underlying
+        underlyings: set[str] = set()
+        matched_docs = list(db._db['algo_trades'].find(
+            {
+                'status': _RUNNING_STATUS,
+                'active_on_server': True,
+                'activation_mode': activation_mode,
+            },
+            {'ticker': 1, 'config.Ticker': 1},
+        ))
+        print(f"[CRYPTO TICK DEBUG] activation_mode={activation_mode} matched_trade_count={len(matched_docs)} docs={matched_docs}", flush=True)
+        for doc in matched_docs:
+            raw_ticker = str(doc.get('ticker') or (doc.get('config') or {}).get('Ticker') or '')
+            crypto_underlying = normalize_crypto_underlying(raw_ticker)
+            print(f"[CRYPTO TICK DEBUG] doc_id={doc.get('_id')} raw_ticker={raw_ticker} normalized={crypto_underlying}", flush=True)
+            if crypto_underlying:
+                underlyings.add(crypto_underlying)
+        for underlying in underlyings:
+            _u_ltp = build_momentum_ltp_map(underlying)
+            _u_spot = get_spot_price(underlying)
+            print(f"[CRYPTO TICK DEBUG] underlying={underlying} ltp_map_size={len(_u_ltp)} spot={_u_spot}", flush=True)
+            ltp_additions.update(_u_ltp)
+            if _u_spot > 0:
+                spot_additions[underlying] = _u_spot
+    except Exception:
+        import traceback
+        print("[CRYPTO TICK DEBUG] EXCEPTION:", flush=True)
+        traceback.print_exc()
+    return ltp_additions, spot_additions
+
+
 def _load_live_strategies(db: MongoData, trade_date: str, activation_mode: str) -> list[dict]:
     from features.execution_socket import _resolve_trade_leg_configs
 
@@ -398,13 +452,18 @@ class _LiveMonitorLoop:
                 # ── Event 1: live_tick  (in-memory, no DB) ────────────────────
                 try:
                     _tm = _get_active_ticker_manager()
+                    _crypto_ltp, _crypto_spot = _build_crypto_tick_additions(db, self.activation_mode)
+                    _tick_ltp_map = dict(_tm.ltp_map)
+                    _tick_ltp_map.update(_crypto_ltp)
+                    _tick_spot_map = dict(_tm.spot_map)
+                    _tick_spot_map.update(_crypto_spot)
                     await _broadcast(_build_message(
                         'live_tick',
                         'Live market tick',
                         {
                             'timestamp':       now_ts,
-                            'ltp_map':         dict(_tm.ltp_map),
-                            'spot_map':        dict(_tm.spot_map),
+                            'ltp_map':         _tick_ltp_map,
+                            'spot_map':        _tick_spot_map,
                             'tick_count':      _tm.tick_count,
                             'broker_status':   _tm.status,
                             'mode':            self.activation_mode,
@@ -447,6 +506,25 @@ class _LiveMonitorLoop:
                         'ltp': _vix_ltp,
                         'timestamp': now_ts,
                     }] if _vix_ltp > 0 else []
+                    _crypto_ltp2, _crypto_spot2 = _build_crypto_tick_additions(db, self.activation_mode)
+                    crypto_spot_ltp_list = [
+                        {
+                            'token': underlying,
+                            'ltp': float(ltp),
+                            'underlying': underlying,
+                            'option_type': 'SPOT',
+                            'timestamp': now_ts,
+                        }
+                        for underlying, ltp in _crypto_spot2.items()
+                    ]
+                    crypto_option_ltp_list = [
+                        {
+                            'token': symbol,
+                            'ltp': float(ltp),
+                            'timestamp': now_ts,
+                        }
+                        for symbol, ltp in _crypto_ltp2.items()
+                    ]
                     from features.execution_socket import broadcast_to_channel
                     await broadcast_to_channel('update', _build_message(
                         'ltp_update',
@@ -455,8 +533,8 @@ class _LiveMonitorLoop:
                             'trade_date':       now_ts[:10],
                             'listen_time':      listen_hhmm,
                             'listen_timestamp': now_ts,
-                            'ltp':              spot_ltp_list + option_ltp_list + vix_ltp_list,
-                            'spot_map':         dict(_tm.spot_map),
+                            'ltp':              spot_ltp_list + option_ltp_list + vix_ltp_list + crypto_spot_ltp_list + crypto_option_ltp_list,
+                            'spot_map':         {**dict(_tm.spot_map), **_crypto_spot2},
                             'broker_status':    _tm.status,
                             'mode':             self.activation_mode,
                         },
