@@ -135,14 +135,26 @@ class _LiveFastMonitorSupervisor:
         self._task = asyncio.create_task(self._run())
         # Start DB change watcher so every insert/update/delete in the three
         # trading collections automatically emits to the owning user's socket.
-        # Stays NSE-owned for now — a single shared watcher, not scoped —
-        # since crypto's own monitor doesn't depend on it today.
-        if self.scope == 'nse':
-            try:
-                from features.db_change_watcher import db_change_watcher
-                db_change_watcher.start(trade_date=normalized_trade_date)
-            except Exception as _dw_exc:
-                log.warning('[LIVE+FF MONITOR] db_change_watcher start error: %s', _dw_exc)
+        #
+        # BUG FIX: this used to be `if self.scope == 'nse':` only — the
+        # comment here claimed "crypto's own monitor doesn't depend on it
+        # today", but db_change_watcher.py's DbChangeWatcher is a SINGLE
+        # global watcher over the shared algo_trades/positions-history
+        # collections (self._running is one flag, not per-scope — see its
+        # own class docstring), not scope-partitioned in what it watches,
+        # only in when THIS caller happened to start it. A crypto-only
+        # deployment that never once started the NSE monitor therefore never
+        # started this watcher at all — crypto entries completed correctly
+        # in the backend but the frontend never got a real-time socket push
+        # for them, only ever finding out on a manual refresh/poll. It's
+        # idempotent (`if self._running: return`), so starting it from
+        # either scope is always safe — whichever scope's monitor starts
+        # first wins, the other's start() call below is then a no-op.
+        try:
+            from features.db_change_watcher import db_change_watcher
+            db_change_watcher.start(trade_date=normalized_trade_date)
+        except Exception as _dw_exc:
+            log.warning('[LIVE+FF MONITOR] db_change_watcher start error: %s', _dw_exc)
         # print(
             # f'[LIVE+FF MONITOR] started '
             # f'scope={self.scope} trade_date={self.trade_date}'
@@ -155,12 +167,19 @@ class _LiveFastMonitorSupervisor:
             self._task.cancel()
         self._task = None
         runtime_mode_registry.disable(self.scope)
-        if self.scope == 'nse':
-            try:
+        # db_change_watcher is shared across both scopes (see start()'s
+        # matching comment) — only actually stop it once NEITHER scope's
+        # supervisor is running, so stopping crypto's monitor can never kill
+        # NSE's real-time socket updates and vice versa.
+        try:
+            other_scope = 'crypto' if self.scope == 'nse' else 'nse'
+            other = globals().get(f'live_fast_monitor_supervisor_{other_scope}')
+            other_running = bool(other and other._running)
+            if not other_running:
                 from features.db_change_watcher import db_change_watcher
                 db_change_watcher.stop()
-            except Exception:
-                pass
+        except Exception:
+            pass
         if was_running:
             # print('[LIVE+FF MONITOR] stopped scope=%s' % self.scope)
 

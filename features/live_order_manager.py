@@ -42,11 +42,12 @@ import logging
 import os
 import re
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import requests
+from requests.adapters import HTTPAdapter
 
 from dotenv import load_dotenv
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
@@ -70,6 +71,9 @@ ORDER_SERVICE_URL = 'https://order.finedgealgo.com/order'
 # algo.order's INTERNAL_SERVICE_TOKEN (same shared/.env both processes load).
 INTERNAL_SERVICE_TOKEN = os.getenv('INTERNAL_SERVICE_TOKEN', '')
 _INTERNAL_HEADERS = {'X-Internal-Token': INTERNAL_SERVICE_TOKEN}
+_ORDER_SERVICE_SESSION = requests.Session()
+_ORDER_SERVICE_SESSION.mount('http://', HTTPAdapter(pool_connections=128, pool_maxsize=256))
+_ORDER_SERVICE_SESSION.mount('https://', HTTPAdapter(pool_connections=128, pool_maxsize=256))
 
 # ── broker_orders collection name ─────────────────────────────────────────────
 _BROKER_ORDERS_COL = 'broker_orders'
@@ -121,6 +125,56 @@ _BROKER_TICK_SIZE: dict[str, float] = {
 
 def _resolve_tick_size(broker_type: str) -> float:
     return _BROKER_TICK_SIZE.get(str(broker_type or '').strip().lower(), _NFO_TICK_SIZE)
+
+
+def _now_iso_millis() -> str:
+    return datetime.now().isoformat(timespec='milliseconds')
+
+
+def _read_broker_entry_dispatch_offset_ms(broker_type: str) -> int:
+    normalized = str(broker_type or '').strip().lower()
+    env_keys = []
+    if normalized:
+        env_keys.append(f'ENTRY_DISPATCH_OFFSET_MS_{normalized.upper()}')
+    env_keys.append('ENTRY_DISPATCH_OFFSET_MS_DEFAULT')
+    for env_key in env_keys:
+        raw = str(os.getenv(env_key) or '').strip()
+        if not raw:
+            continue
+        try:
+            return int(raw)
+        except ValueError:
+            log.warning('[ENTRY DISPATCH OFFSET] invalid %s=%r', env_key, raw)
+    return 0
+
+
+def _build_entry_dispatch_metadata(trade: dict, broker_type: str) -> dict[str, str | int]:
+    raw_entry_time = str(trade.get('entry_time') or '').strip()
+    offset_ms = _read_broker_entry_dispatch_offset_ms(broker_type)
+    if not raw_entry_time:
+        return {
+            'strategy_time': '',
+            'planned_dispatch_at': '',
+            'dispatch_offset_ms': offset_ms,
+            'request_sent_at': '',
+        }
+    normalized_entry_time = raw_entry_time.replace('Z', '+00:00')
+    try:
+        strategy_dt = datetime.fromisoformat(normalized_entry_time)
+    except ValueError:
+        return {
+            'strategy_time': raw_entry_time,
+            'planned_dispatch_at': '',
+            'dispatch_offset_ms': offset_ms,
+            'request_sent_at': '',
+        }
+    planned_dispatch_dt = strategy_dt + timedelta(milliseconds=offset_ms)
+    return {
+        'strategy_time': strategy_dt.isoformat(timespec='milliseconds'),
+        'planned_dispatch_at': planned_dispatch_dt.isoformat(timespec='milliseconds'),
+        'dispatch_offset_ms': offset_ms,
+        'request_sent_at': '',
+    }
 
 
 def _dhan_broker_kwargs_for_leg(db, trade: dict, expiry, strike, option_type) -> dict:
@@ -193,8 +247,9 @@ def _remote_place_broker_order(
     to algo.order's /broker/place, which forwards them again to place_broker_order
     — this function stays broker-agnostic, same as place_broker_order itself.
     """
+    request_sent_at = _now_iso_millis()
     try:
-        resp = requests.post(
+        resp = _ORDER_SERVICE_SESSION.post(
             f'{ORDER_SERVICE_URL}/broker/place',
             json={
                 'trade_broker_id': trade_broker_id or '',
@@ -208,7 +263,7 @@ def _remote_place_broker_order(
                 'price': price,
                 'trigger_price': trigger_price,
                 'validity': validity,
-                'context': context or {},
+                'context': {**(context or {}), 'request_sent_at': request_sent_at},
                 'broker_kwargs': broker_kwargs or {},
             },
             headers=_INTERNAL_HEADERS,
@@ -222,7 +277,7 @@ def _remote_place_broker_order(
 
 def _remote_cancel_broker_order(trade_broker_id: str | None, *, variety: str, order_id: str) -> None:
     """Same contract as adapter.cancel_order(...) — every call site already wraps this in its own try/except."""
-    resp = requests.post(
+    resp = _ORDER_SERVICE_SESSION.post(
         f'{ORDER_SERVICE_URL}/broker/cancel',
         json={'trade_broker_id': trade_broker_id or '', 'variety': variety, 'order_id': order_id},
         headers=_INTERNAL_HEADERS,
@@ -243,7 +298,7 @@ def _remote_modify_broker_order(
     quantity: int,
 ) -> dict:
     """Same contract as adapter.modify_order(...) — the call site already wraps this in its own try/except."""
-    resp = requests.post(
+    resp = _ORDER_SERVICE_SESSION.post(
         f'{ORDER_SERVICE_URL}/broker/modify',
         json={
             'trade_broker_id': trade_broker_id or '',
@@ -611,10 +666,15 @@ def _save_broker_order(
     product: str,
     leg_id: str = '',
     exit_reason: str = '',
+    strategy_time: str = '',
+    planned_dispatch_at: str = '',
+    request_sent_at: str = '',
+    dispatch_offset_ms: int = 0,
 ) -> None:
     """Insert a new row into broker_orders when an order is placed."""
     try:
         now = datetime.now().strftime('%Y-%m-%dT%H:%M:%S')
+        now_ms = _now_iso_millis()
         trade_id   = str(trade.get('_id') or '').strip()
         broker_id  = str(trade.get('broker') or '').strip()
         broker_lbl = _broker_type_label(broker)
@@ -639,6 +699,11 @@ def _save_broker_order(
             'fill_qty':         0,
             'rejection_reason': '',
             'placed_at':        now,
+            'placed_at_ms':     now_ms,
+            'strategy_time':    str(strategy_time or ''),
+            'planned_dispatch_at': str(planned_dispatch_at or ''),
+            'request_sent_at':  str(request_sent_at or ''),
+            'dispatch_offset_ms': int(dispatch_offset_ms or 0),
             'updated_at':       now,
             'filled_at':        '',
         })
@@ -2138,6 +2203,8 @@ def place_live_entry_order(
                 'error': '',
             }
 
+        entry_dispatch_meta = _build_entry_dispatch_metadata(trade, _broker_type_label(kite))
+        entry_dispatch_meta['request_sent_at'] = _now_iso_millis()
         result = _remote_place_broker_order(
             trade.get('broker'),
             tradingsymbol=order_params['tradingsymbol'],
@@ -2149,7 +2216,13 @@ def place_live_entry_order(
             variety=order_params['variety'],
             price=order_params.get('price', 0.0),
             trigger_price=order_params.get('trigger_price', 0.0),
-            context={'trade_id': trade_id, 'leg_id': leg_id, 'purpose': 'entry', 'symbol': symbol},
+            context={
+                'trade_id': trade_id,
+                'leg_id': leg_id,
+                'purpose': 'entry',
+                'symbol': symbol,
+                **entry_dispatch_meta,
+            },
             broker_kwargs=_dhan_broker_kwargs_for_leg(db, trade, leg.get('expiry_date'), leg.get('strike'), leg.get('option')),
         )
         if result['status'] != 'success':
@@ -2177,6 +2250,10 @@ def place_live_entry_order(
             symbol, exchange, txn_type, qty,
             kite_order_type, limit_price, trigger_price, product,
             leg_id=leg_id,
+            strategy_time=str(entry_dispatch_meta.get('strategy_time') or ''),
+            planned_dispatch_at=str(entry_dispatch_meta.get('planned_dispatch_at') or ''),
+            request_sent_at=str(entry_dispatch_meta.get('request_sent_at') or ''),
+            dispatch_offset_ms=int(entry_dispatch_meta.get('dispatch_offset_ms') or 0),
         )
         log_db_write('broker_orders', 'place_entry_order', order_id, {
             'trade_id': trade_id, 'leg_id': leg_id, 'exchange': exchange, 'symbol': symbol,

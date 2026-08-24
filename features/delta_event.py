@@ -40,6 +40,7 @@ instrument by symbol/security_id resolution, not by "token").
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from typing import Any
 
@@ -86,12 +87,60 @@ def is_crypto_underlying(ticker: str) -> bool:
     return bool(normalize_crypto_underlying(ticker))
 
 
+_REST_INFLIGHT: dict[tuple, threading.Event] = {}
+_REST_RESULT: dict[tuple, dict] = {}
+_REST_INFLIGHT_LOCK = threading.Lock()
+
+
+def _fetch_option_chain_rest_single_flight(underlying: str, expiry: str) -> dict:
+    """
+    Coalesces concurrent REST-fallback calls for the SAME (underlying,
+    expiry) into exactly ONE outbound request.
+
+    Why: at 10-lakh-strategy scale, a burst of strategies all needing an
+    expiry that hasn't been WS-warmed yet (e.g. one Delta just listed, or a
+    fresh activation burst racing ahead of the next prewarm sweep) would
+    otherwise each independently call fetch_option_chain_rest() for the
+    exact same underlying+expiry — thousands of redundant, identical REST
+    calls for data that's the same for every one of them. Only the FIRST
+    caller for a given key actually hits the network; every other
+    concurrent caller for that same key blocks on an Event and reuses that
+    one result instead of firing its own request.
+    """
+    key = (underlying, expiry)
+    with _REST_INFLIGHT_LOCK:
+        existing = _REST_INFLIGHT.get(key)
+        if existing is not None:
+            is_leader = False
+        else:
+            existing = threading.Event()
+            _REST_INFLIGHT[key] = existing
+            is_leader = True
+
+    if not is_leader:
+        existing.wait(timeout=10.0)
+        return _REST_RESULT.get(key) or {}
+
+    try:
+        from features.delta_exchange_client import fetch_option_chain_rest
+        result = fetch_option_chain_rest(underlying, expiry) or {}
+    except Exception:
+        result = {}
+    finally:
+        with _REST_INFLIGHT_LOCK:
+            _REST_RESULT[key] = result
+            _REST_INFLIGHT.pop(key, None)
+        existing.set()
+    return result
+
+
 def _get_delta_chain(underlying: str, expiry: str = '') -> dict:
     """
     WS-first (delta_ticker_manager.get_chain_snapshot — instant, no REST) with
-    REST fallback (fetch_option_chain_rest) for a cold/stale cache, same
-    WS-first/REST-fallback shape as this session's Dhan MPP-depth fix
-    (dhan_broker.py's DhanAdapter.quote). ensure_subscribed() both resolves
+    a single-flight REST fallback (_fetch_option_chain_rest_single_flight)
+    for a cold/stale cache — see that function's docstring for why a naive
+    per-caller REST fallback doesn't scale once many strategies can hit the
+    same cold (underlying, expiry) at once. ensure_subscribed() both resolves
     the nearest expiry (when none given) and starts/extends the WS
     subscription — cheap to call every time, no-ops once already subscribed.
     """
@@ -103,8 +152,7 @@ def _get_delta_chain(underlying: str, expiry: str = '') -> dict:
     if snapshot:
         return snapshot
     try:
-        from features.delta_exchange_client import fetch_option_chain_rest
-        return fetch_option_chain_rest(underlying, resolved_expiry)
+        return _fetch_option_chain_rest_single_flight(underlying, resolved_expiry)
     except Exception as exc:
         log.warning('[DELTA EVENT] chain fetch failed underlying=%s expiry=%s: %s', underlying, resolved_expiry, exc)
         return {}
@@ -300,17 +348,30 @@ def resolve_live_pending_entry_snapshot(
     # leg configured Weekly/Monthly would silently get today's expiry
     # instead. resolve_delta_expiry picks the right listed date for
     # whatever ExpiryKind this leg actually asked for.
-    from features.delta_exchange_client import list_expiries, resolve_delta_expiry
+    #
+    # PERF FIX: this used to call delta_exchange_client.list_expiries()
+    # directly — that function has ZERO caching, hitting Delta's REST
+    # /v2/products endpoint on EVERY call, on every momentum/pending-entry
+    # tick check. delta_ticker_manager.get_expiries() is the CACHED wrapper
+    # (same 30s TTL ensure_subscribed() itself uses) — same data, zero REST
+    # calls once warm.
+    _t0 = time.time()
+    from features.delta_exchange_client import resolve_delta_expiry
+    from features.delta_exchange_ws import delta_ticker_manager
     trade_date = str(now_ts or '')[:10]
-    available_expiries = list_expiries(underlying)
+    available_expiries = delta_ticker_manager.get_expiries(underlying)
     resolved_expiry = resolve_delta_expiry(trade_date, expiry_kind, available_expiries) if available_expiries else ''
 
     chain = _get_delta_chain(underlying, resolved_expiry or '')
     if not chain or not chain.get('chain', {}).get(option_type):
+        print(f"[STRIKE SELECT] leg={leg_cfg.get('id')} underlying={underlying} "
+              f"FAILED=no_chain expiry={resolved_expiry} took={(time.time()-_t0)*1000:.0f}ms", flush=True)
         return {}
 
     spot_price = _safe_float(chain.get('spot_price'))
     if spot_price <= 0:
+        print(f"[STRIKE SELECT] leg={leg_cfg.get('id')} underlying={underlying} "
+              f"FAILED=no_spot_price took={(time.time()-_t0)*1000:.0f}ms", flush=True)
         return {}
     atm_strike = _safe_float(chain.get('atm_strike')) or spot_price
     strike_interval = _safe_float(chain.get('strike_interval')) or 1.0
@@ -323,9 +384,16 @@ def resolve_live_pending_entry_snapshot(
         atm_strike_override=atm_strike,
     )
     if not sel:
+        print(f"[STRIKE SELECT] leg={leg_cfg.get('id')} underlying={underlying} "
+              f"FAILED=strike_select spot={spot_price} entry_kind={entry_kind} "
+              f"took={(time.time()-_t0)*1000:.0f}ms", flush=True)
         return {}
 
     symbol = str(sel.get('symbol') or '')
+    print(f"[STRIKE SELECT] leg={leg_cfg.get('id')} underlying={underlying} "
+          f"symbol={symbol} strike={sel.get('strike')} type={option_type} "
+          f"price={sel.get('mark_raw') or sel.get('ltp')} spot={spot_price} "
+          f"expiry={resolved_expiry} took={(time.time()-_t0)*1000:.0f}ms", flush=True)
     return {
         'spot_at_queue': spot_price,
         'live_spot_price': spot_price,

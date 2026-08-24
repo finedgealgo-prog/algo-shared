@@ -26,6 +26,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from threading import Condition, Lock, Thread
 import logging
+import os
+import random
 import time
 
 from features.mongo_data import MongoData
@@ -37,6 +39,11 @@ logger = logging.getLogger(__name__)
 # MonitoringMode) now lives in monitoring_throttle.MONITORING_INTERVAL_SECONDS
 # ("mid_candle" = 30s) — cadence is decided per-trade there, not by a single
 # batch-level gate on this worker anymore.
+
+# Debug: prints once per trade_id, the first moment this dispatcher actually
+# processes it — lets [STRATEGY ACTIVATED] (activation) be compared against
+# [FIRST SEEN] (first tick-driven processing) to measure the real gap.
+_first_seen_trade_ids: set[str] = set()
 
 SPOT_TOKEN_BY_UNDERLYING = {
     "NIFTY":      "256265",
@@ -148,10 +155,14 @@ def _persist_spot_ticks(db: MongoData, spot_ticks_received: list[tuple[str, floa
 # broker order calls to something the pool and downstream systems can absorb,
 # while still processing the whole batch in parallel instead of strictly one
 # trade after another. Each user's own broker credentials are resolved
-# per-trade (get_broker_for_trade), so this doesn't serialize on a single
-# shared broker session. Combined size is sized against MongoData's
-# maxPoolSize (see mongo_data.py, 150) — keep comfortably under it since
-# other request paths in the same process share that same connection pool.
+# per-trade (get_broker_for_trade), so a big batch does NOT serialize on one
+# shared broker session — different users' orders never contend with each
+# other on the broker side, only on THIS process's own worker-pool capacity.
+# Combined size (with the entry-batch pools in execution_socket.py) is sized
+# against MongoData's maxPoolSize (see mongo_data.py, 250) — each thread only
+# holds a DB connection for its brief read/write, not for the broker-API-call
+# portion of its work, so the worker count can run comfortably above the raw
+# pool size without exhausting it in practice.
 #
 # Split into two pools, not one shared pool, so a burst of fast-forward (or
 # crypto, which rides fast-forward/forward-test) batch processing can never
@@ -160,8 +171,33 @@ def _persist_spot_ticks(db: MongoData, spot_ticks_received: list[tuple[str, floa
 # single shared broker connection either way (kite_ticker.py/dhan_ticker.py)
 # — only this downstream per-trade processing pool is split, so there's no
 # second broker subscription/session to hit a rate limit on.
-_LIVE_MOMENTUM_BATCH_MAX_WORKERS = 40
-_FF_MOMENTUM_BATCH_MAX_WORKERS = 60
+def _read_int_env(name: str, default: int) -> int:
+    """Same tiny pattern as shard_config.py's own _read_int_env — kept local
+    since this module has no existing dependency on shard_config.py."""
+    raw = str(os.getenv(name) or '').strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+        return value if value > 0 else default
+    except ValueError:
+        logger.warning('[live_tick_dispatcher] invalid %s=%r, using default %d', name, raw, default)
+        return default
+
+
+# These are CEILINGS, not a fixed thread count that runs all the time —
+# ThreadPoolExecutor only spawns a worker thread when there's actual queued
+# work and fewer live threads than submitted so far (lazy spawn), up to
+# max_workers. A tick with 10 pending legs spawns ~10 threads; a tick with
+# 1,00,000 spawns up to this ceiling — costs nothing when idle. This is what
+# lets the pool auto-scale with real strategy count without a code change,
+# from a handful up to the ceiling. Beyond what ONE process/server can hold
+# (real RAM/OS-thread limits — there is no such thing as a literal unlimited
+# thread count on one machine), the way to keep scaling is more shards/more
+# servers (shard_config.py + algo.trade/deploy/), not raising this further —
+# see the plan doc's Phase 2/3 for the horizontal-scale story.
+_LIVE_MOMENTUM_BATCH_MAX_WORKERS = _read_int_env('LIVE_MOMENTUM_BATCH_MAX_WORKERS', 3000)
+_FF_MOMENTUM_BATCH_MAX_WORKERS = _read_int_env('FF_MOMENTUM_BATCH_MAX_WORKERS', 4000)
 
 # Long-lived, lazily-created pools — reused across every tick instead of
 # `with ThreadPoolExecutor(...)` spinning up and tearing down worker threads
@@ -208,18 +244,29 @@ def _process_one_trade_momentum(
     chain_col,
     ltp_map: dict,
     spot_map: dict,
+    prefetched_trade: dict | None = None,
 ) -> None:
     """
     One trade's worth of the momentum-pending check — isolated so a single
     trade's exception (bad config, transient DB hiccup, etc.) can't abort
     entry-checking for every other trade in the same batch.
+
+    prefetched_trade: fresh algo_trades doc already fetched by the caller's
+    single bulk query for the whole batch (see _run_momentum_for_live_ff) —
+    pass None to fall back to this function's own individual find_one (used
+    by the single-trade fast path, and automatically whenever a trade was
+    missing from the bulk result).
     """
     from features.execution_socket import (
         _process_momentum_pending_feature_legs,
         mark_execute_order_dirty_from_trade,
     )
+    if trade_id not in _first_seen_trade_ids:
+        _first_seen_trade_ids.add(trade_id)
+        print(f"[FIRST SEEN] trade_id={trade_id} activation_mode={activation_mode} "
+              f"wall_clock={time.strftime('%H:%M:%S')}", flush=True)
     try:
-        trade = db._db['algo_trades'].find_one({'_id': trade_id})
+        trade = prefetched_trade if prefetched_trade is not None else db._db['algo_trades'].find_one({'_id': trade_id})
         if not trade:
             return
         underlying = str(
@@ -377,12 +424,36 @@ def _run_momentum_for_live_ff(
         return
 
     pool = _get_momentum_batch_pool(activation_mode)
+    # Same fairness fix as execution_socket._execute_backtest_entries: trade_ids
+    # inherits creation_ts order from the cache/query it came from, so without
+    # this, whichever trades were set up earliest would always land in the
+    # pool's first (fastest) round and the most-recently-set-up ones would
+    # always land last — every tick, every day. Shuffle so round placement is
+    # randomized instead of permanently biased by signup time.
+    shuffled_trade_ids = list(trade_ids)
+    random.shuffle(shuffled_trade_ids)
+
+    # One bulk re-fetch for the whole batch instead of every worker doing its
+    # own find_one for the same trade_id — same optimization/reasoning as
+    # execution_socket._execute_backtest_entries's prefetched_trade. Falls
+    # back to _process_one_trade_momentum's own per-trade find_one (pass
+    # None) if this fails or a trade is missing from the result — one failed
+    # bulk read must not cost the whole batch its SL/TP check on this tick.
+    prefetched_by_id: dict[str, dict] = {}
+    try:
+        for doc in db._db['algo_trades'].find({'_id': {'$in': shuffled_trade_ids}}):
+            prefetched_by_id[str(doc.get('_id') or '')] = doc
+    except Exception as exc:
+        logger.debug('[_run_momentum_for_live_ff] bulk prefetch failed, falling back to per-trade reads: %s', exc)
+        prefetched_by_id = {}
+
     futures = [
         pool.submit(
             _process_one_trade_momentum,
             db, trade_id, trade_date, activation_mode, now_ts, chain_col, ltp_map, spot_map,
+            prefetched_by_id.get(trade_id),
         )
-        for trade_id in trade_ids
+        for trade_id in shuffled_trade_ids
     ]
     for future in futures:
         future.result()  # re-raise is impossible here — errors are caught inside the helper
@@ -505,11 +576,14 @@ class _LiveTickDispatcher:
         # _process_one_trade_momentum's is_crypto_underlying checks) — only
         # this gate is scope-aware, so stopping NSE's monitor can never
         # silently stop crypto ticks from being queued, and vice versa.
-        if runtime_mode_registry.has_active_mode("live", scope):
+        _live_active = runtime_mode_registry.has_active_mode("live", scope)
+        _ff_active = runtime_mode_registry.has_active_mode("fast-forward", scope)
+        _ft_active = runtime_mode_registry.has_active_mode("forward-test", scope)
+        if _live_active:
             self._live_queue.put(task)
-        if runtime_mode_registry.has_active_mode("fast-forward", scope):
+        if _ff_active:
             self._fast_forward_queue.put(task)
-        if runtime_mode_registry.has_active_mode("forward-test", scope):
+        if _ft_active:
             self._forward_test_queue.put(task)
 
     def _spot_writer_loop(self) -> None:

@@ -22,6 +22,24 @@ Two modes (auto-detected at startup):
   • Change Streams  – preferred; requires MongoDB replica set
   • Polling         – timestamp/signature-based fallback (standalone MongoDB)
 
+Also maintains `state_cache` (_TradeStateCache) — a trade_id -> full
+algo_trades document cache kept fresh off the SAME change events, so the
+tick-driven hot path (execution_socket._load_running_trade_records) can read
+"what's currently active" from memory instead of re-querying algo_trades on
+every single broker tick. Read-side accelerator only: order placement still
+does a fresh point-read of the one trade being acted on before committing
+(same pattern live_exit_monitor.py already uses), so cache staleness can
+never cause a duplicate/incorrect order — see _TradeStateCache's own
+docstring. A periodic full reconciliation (STATE_RECONCILE_INTERVAL_SECONDS)
+guards against any missed/mis-handled event ever silently persisting.
+
+Change Stream reconnects resume from the last processed event via a stored
+resume token (self._resume_tokens), instead of restarting from "now" — a
+prior version of this file didn't do this, which meant any write that
+happened during a dropped-connection window was silently never seen. Fixed
+here since state_cache being briefly wrong after a reconnect is now a real
+correctness concern, not just a UI-lag inconvenience.
+
 Usage:
     from features.db_change_watcher import db_change_watcher
     db_change_watcher.start(trade_date='2026-04-22')
@@ -52,6 +70,19 @@ POLL_INTERVAL_SECONDS = 1.5
 
 # How often to refresh the trade_id → user_id cache (seconds)
 CACHE_REFRESH_INTERVAL_SECONDS = 30
+
+# How often the full trade-state cache re-syncs against Mongo regardless of
+# change events received — a safety net against any missed/mis-handled event
+# (same "trust but verify" pattern as the 5s TTL caches in
+# live_entry_monitor.py/live_exit_monitor.py/leg_range_monitor.py).
+STATE_RECONCILE_INTERVAL_SECONDS = 45
+
+# If reconciliation hasn't succeeded within this long (watcher not running,
+# stuck, or never started), callers must stop trusting the cache and fall
+# back to querying Mongo directly — see _load_running_trade_records.
+STATE_STALE_AFTER_SECONDS = 120
+
+_ACTIVE_MODES = ('live', 'fast-forward', 'forward-test')
 
 
 # ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -142,6 +173,130 @@ class _TradeUserCache:
             return None
 
 
+# ─── Trade-state cache (full documents — hot-path read accelerator) ───────────
+
+class _TradeStateCache:
+    """trade_id -> full algo_trades document (raw, as returned by Mongo /
+    a Change Stream's fullDocument).
+
+    Read-side accelerator ONLY — never the source of truth for a decision to
+    place/modify an order. Callers still do a fresh point-read of the one
+    trade being acted on right before committing (execution_socket already
+    does this in several places, e.g. live_exit_monitor.py's "re-check fresh
+    DB state after acquiring lock"), so any staleness here can at worst delay
+    a trade being picked up for evaluation by up to one reconcile interval —
+    it can never cause an action to be taken on wrong/stale data, since the
+    actual write path re-reads before writing.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._docs: dict[str, dict[str, Any]] = {}
+        self._last_reconciled = 0.0
+        self._ready = False
+
+    def is_ready(self) -> bool:
+        with self._lock:
+            if not self._ready:
+                return False
+            return (time.monotonic() - self._last_reconciled) < STATE_STALE_AFTER_SECONDS
+
+    def due_for_reconcile(self) -> bool:
+        with self._lock:
+            return (time.monotonic() - self._last_reconciled) > STATE_RECONCILE_INTERVAL_SECONDS
+
+    def put(self, trade_id: str, doc: dict[str, Any]) -> None:
+        if not trade_id or not isinstance(doc, dict):
+            return
+        with self._lock:
+            self._docs[trade_id] = doc
+
+    def evict(self, trade_id: str) -> None:
+        if not trade_id:
+            return
+        with self._lock:
+            self._docs.pop(trade_id, None)
+
+    def get_one(self, trade_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            doc = self._docs.get(str(trade_id or '').strip())
+            return dict(doc) if doc else None
+
+    def get_active(self, activation_mode: str, trade_date: str = '', scope: str = '') -> list[dict[str, Any]]:
+        """Active (RUNNING_STATUS, active_on_server) trades for one mode.
+
+        trade_date, when given, matches _build_trade_query's own semantics
+        exactly (creation_ts starts with trade_date) — this is required for
+        parity with the direct-Mongo path this cache is standing in for;
+        omitting it here while the query path filters by it would silently
+        widen which trades get evaluated on a given tick (e.g. a carried-over
+        trade from a prior day)."""
+        from features.execution_socket import RUNNING_STATUS
+        normalized_scope = str(scope or '').strip().lower()
+        crypto_clause = None
+        if normalized_scope in ('nse', 'crypto'):
+            from features.execution_socket import is_crypto_trade_doc
+            crypto_clause = is_crypto_trade_doc
+        with self._lock:
+            docs = list(self._docs.values())
+        out: list[dict[str, Any]] = []
+        for doc in docs:
+            if str(doc.get('activation_mode') or '') != activation_mode:
+                continue
+            if not doc.get('active_on_server'):
+                continue
+            if str(doc.get('status') or '') != RUNNING_STATUS:
+                continue
+            if trade_date and not str(doc.get('creation_ts') or '').startswith(trade_date):
+                continue
+            if crypto_clause is not None:
+                is_crypto = crypto_clause(doc)
+                if normalized_scope == 'nse' and is_crypto:
+                    continue
+                if normalized_scope == 'crypto' and not is_crypto:
+                    continue
+            out.append(dict(doc))
+        return out
+
+    def refresh_one(self, db: MongoData, trade_id: str) -> None:
+        """Re-fetch a single trade by _id — used when a change lands on
+        algo_trade_positions_history/algo_leg_feature_status (a leg/feature
+        change, not a direct algo_trades write): rather than replicate the
+        merge logic for how those patch into the trade's `legs` array,
+        re-reading the one owning trade document is cheap (point read by
+        _id) and guarantees correctness."""
+        try:
+            from features.execution_socket import RUNNING_STATUS
+            doc = db._db['algo_trades'].find_one({'_id': trade_id})
+            if not doc:
+                self.evict(trade_id)
+                return
+            if not doc.get('active_on_server') or str(doc.get('status') or '') != RUNNING_STATUS:
+                self.evict(trade_id)
+                return
+            self.put(trade_id, doc)
+        except Exception as exc:
+            log.debug('[DB WATCHER STATE] refresh_one error trade=%s: %s', trade_id, exc)
+
+    def reconcile(self, db: MongoData) -> None:
+        try:
+            from features.execution_socket import RUNNING_STATUS
+            rows = list(db._db['algo_trades'].find({
+                'trade_status': 1,
+                'status': RUNNING_STATUS,
+                'active_on_server': True,
+                'activation_mode': {'$in': list(_ACTIVE_MODES)},
+            }))
+            new_docs = {str(row['_id']): row for row in rows if row.get('_id')}
+            with self._lock:
+                self._docs = new_docs
+                self._last_reconciled = time.monotonic()
+                self._ready = True
+            log.debug('[DB WATCHER STATE] reconciled %d active trades', len(new_docs))
+        except Exception as exc:
+            log.warning('[DB WATCHER STATE] reconcile error: %s', exc)
+
+
 # ─── Change watcher ───────────────────────────────────────────────────────────
 
 class DbChangeWatcher:
@@ -154,6 +309,8 @@ class DbChangeWatcher:
         self._running   = False
         self._threads:  list[threading.Thread] = []
         self._cache     = _TradeUserCache()
+        self.state_cache = _TradeStateCache()
+        self._resume_tokens: dict[str, Any] = {}
         self._cs_ok:    bool | None = None   # None = not yet probed
 
     # ── Lifecycle ──────────────────────────────────────────────────────────────
@@ -164,10 +321,11 @@ class DbChangeWatcher:
         resolved_date = str(trade_date or '').strip() or _now_ist_date()
         self._running = True
 
-        # Seed the cache before any worker thread starts
+        # Seed both caches before any worker thread starts
         db = MongoData()
         try:
             self._cache.refresh(db, resolved_date)
+            self.state_cache.reconcile(db)
         finally:
             db.close()
 
@@ -199,6 +357,11 @@ class DbChangeWatcher:
     def stop(self) -> None:
         self._running = False
         self._threads.clear()
+        # Drop resume tokens — a token from long before the next start() could
+        # be past Mongo's oplog/change-stream retention window and fail to
+        # resume; the next start() reconciles from scratch anyway, so there's
+        # nothing to gain by keeping a possibly-expired token around.
+        self._resume_tokens.clear()
         log.info('[DB WATCHER] stopped')
 
     # ── Internal helpers ───────────────────────────────────────────────────────
@@ -239,25 +402,44 @@ class DbChangeWatcher:
         pipeline = [{'$match': {
             'operationType': {'$in': ['insert', 'update', 'replace', 'delete']},
         }}]
+        # Only one of the three collection threads drives the periodic
+        # full-state reconcile — all three would otherwise fire it near-
+        # simultaneously (harmless, just redundant Mongo round-trips).
+        drive_reconcile = coll_name == 'algo_trades'
         while self._running:
             db = MongoData()
             try:
                 col = db._db[coll_name]
-                with col.watch(pipeline, full_document='updateLookup', max_await_time_ms=2000) as stream:
+                resume_token = self._resume_tokens.get(coll_name)
+                watch_kwargs: dict[str, Any] = {'full_document': 'updateLookup', 'max_await_time_ms': 2000}
+                if resume_token:
+                    watch_kwargs['resume_after'] = resume_token
+                with col.watch(pipeline, **watch_kwargs) as stream:
                     while self._running:
                         if self._cache.due_for_refresh():
                             self._cache.refresh(db, trade_date)
+                        if drive_reconcile and self.state_cache.due_for_reconcile():
+                            self.state_cache.reconcile(db)
 
                         change = stream.try_next()
                         if change is None:
                             time.sleep(0.05)
                             continue
 
+                        self._resume_tokens[coll_name] = change.get('_id')
+                        self._apply_state_change(db, coll_name, change)
                         trade_id = self._trade_id_from_change(coll_name, change)
                         if trade_id:
                             self._mark_dirty(db, trade_id)
             except Exception as exc:
                 if self._running:
+                    # A resume token past Mongo's oplog/change-stream retention
+                    # window fails to resume — drop it and fall back to
+                    # watching from "now" rather than looping on the same
+                    # error forever; the periodic reconcile() call above
+                    # covers whatever gap this causes.
+                    if resume_token is not None and self._resume_tokens.get(coll_name) == resume_token:
+                        self._resume_tokens.pop(coll_name, None)
                     log.warning(
                         '[DB WATCHER CS] coll=%s error: %s — retry in 3s',
                         coll_name, exc,
@@ -265,6 +447,42 @@ class DbChangeWatcher:
                     time.sleep(3)
             finally:
                 db.close()
+
+    def _apply_state_change(self, db: MongoData, coll_name: str, change: dict[str, Any]) -> None:
+        """Keep state_cache in sync with this change event — the piece that
+        lets execution_socket._load_running_trade_records read from memory
+        instead of querying algo_trades on every tick."""
+        op = str(change.get('operationType') or '')
+        try:
+            if coll_name == 'algo_trades':
+                if op == 'delete':
+                    doc_key = change.get('documentKey') or {}
+                    trade_id = str(doc_key.get('_id') or '').strip()
+                    if trade_id:
+                        self.state_cache.evict(trade_id)
+                    return
+                full_doc: dict = change.get('fullDocument') or {}
+                trade_id = str(full_doc.get('_id') or '').strip()
+                if not trade_id:
+                    return
+                from features.execution_socket import RUNNING_STATUS
+                if full_doc.get('active_on_server') and str(full_doc.get('status') or '') == RUNNING_STATUS:
+                    self.state_cache.put(trade_id, full_doc)
+                else:
+                    self.state_cache.evict(trade_id)
+                return
+
+            # algo_trade_positions_history / algo_leg_feature_status: a leg or
+            # feature-status change, not a direct algo_trades write — re-read
+            # the one owning trade rather than reconstructing the merge here.
+            if op == 'delete':
+                return  # documentKey has no trade_id for these two collections
+            full_doc = change.get('fullDocument') or {}
+            trade_id = str(full_doc.get('trade_id') or '').strip()
+            if trade_id:
+                self.state_cache.refresh_one(db, trade_id)
+        except Exception as exc:
+            log.debug('[DB WATCHER STATE] apply_state_change error coll=%s: %s', coll_name, exc)
 
     @staticmethod
     def _trade_id_from_change(coll_name: str, change: dict[str, Any]) -> str:
@@ -297,6 +515,13 @@ class DbChangeWatcher:
             try:
                 if self._cache.due_for_refresh():
                     self._cache.refresh(db, trade_date)
+                # No Change Stream in this fallback mode — state_cache can't
+                # be kept fresh off events, so it leans entirely on this
+                # periodic reconcile instead. Bounded staleness (up to
+                # STATE_RECONCILE_INTERVAL_SECONDS) instead of real-time, but
+                # still far cheaper than a full query on every broker tick.
+                if self.state_cache.due_for_reconcile():
+                    self.state_cache.reconcile(db)
 
                 active_ids = self._cache.active_trade_ids()
                 if not active_ids:

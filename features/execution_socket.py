@@ -18,6 +18,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
+import random
 import re
 import threading
 from datetime import datetime, timedelta, timezone
@@ -104,6 +106,29 @@ SLOW_BACKTEST_WARN_MS = 250
 # (fast-forward step API vs broker-tick worker) is allowed to reclaim it. Must be
 # generous enough to cover a full chain-fetch + pricing cycle for one leg.
 PROCESSING_CLAIM_STALE_SECONDS = 60
+
+
+def _read_int_env(name: str, default: int) -> int:
+    """Same pattern as shard_config.py's own _read_int_env — kept local to this
+    file too since execution_socket.py has no dependency on shard_config.py and
+    this is a tiny, self-contained helper, not worth a cross-module import for."""
+    raw = str(os.getenv(name) or '').strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+        return value if value > 0 else default
+    except ValueError:
+        log.warning('[execution_socket] invalid %s=%r, using default %d', name, raw, default)
+        return default
+
+
+# How many seconds before a leg's entry_time strike/expiry/token/symbol resolution
+# (and Kite/Dhan WS subscription) is allowed to run ahead of the real entry-time
+# gate — see _entry_time_pre_arm_window. Never affects when an order is actually
+# placed (_execute_backtest_entries' own entry_time_match/catch_up gate is
+# untouched); only shrinks the work still to do once entry_time genuinely arrives.
+ENTRY_PRE_ARM_LEAD_SECONDS = _read_int_env('ENTRY_PRE_ARM_LEAD_SECONDS', 5)
 DATE_RE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
 LISTENING_STRATEGY_SNAPSHOTS: dict[str, list[dict[str, Any]]] = {}
 LISTENING_TIME_STATE: dict[str, dict[str, Any]] = {}
@@ -3786,7 +3811,15 @@ def _process_momentum_pending_feature_legs(
     if trade.get('is_paused'):
         return entered_ids
 
-    # Early exit if entry time hasn't arrived — avoids all DB ops and noisy prints
+    # Early exit if entry time hasn't arrived — avoids all DB ops and noisy prints.
+    # Also lets a pre-arm pass through: within ENTRY_PRE_ARM_LEAD_SECONDS of
+    # entry_time, strike/expiry/symbol/token resolution (and WS subscription) is
+    # allowed to run early so it's already done and persisted by the time the
+    # real entry_time tick arrives — see _entry_time_pre_arm_window's docstring.
+    # is_pre_arm_pass is threaded down to the per-leg loop below, which is what
+    # actually stops an instant-entry leg from being entered early (this
+    # trade-level gate alone only decides whether resolution runs at all).
+    is_pre_arm_pass = False
     if activation_mode in {'live', 'fast-forward', 'forward-test'}:
         _raw_et_early = str((trade.get('config') or {}).get('entry_time') or trade.get('entry_time') or '').strip()
         _underlying_early = str(
@@ -3794,9 +3827,12 @@ def _process_momentum_pending_feature_legs(
             or (trade.get('config') or {}).get('Ticker')
             or trade.get('ticker') or ''
         )
-        if not _entry_time_reached(_raw_et_early, now_ts, _underlying_early):
-            # print(f'[PENDING FEATURE FLOW] trade_id={trade_id} mode={activation_mode} state=waiting_for_entry_time entry_time={_raw_et_early}')
-            return entered_ids
+        _entry_reached_early = _entry_time_reached(_raw_et_early, now_ts, _underlying_early)
+        if not _entry_reached_early:
+            if not _entry_time_pre_arm_window(_raw_et_early, now_ts, ENTRY_PRE_ARM_LEAD_SECONDS, _underlying_early):
+                # print(f'[PENDING FEATURE FLOW] trade_id={trade_id} mode={activation_mode} state=waiting_for_entry_time entry_time={_raw_et_early}')
+                return entered_ids
+            is_pre_arm_pass = True
 
     feature_col = db._db['algo_leg_feature_status']
     # print(f'[PENDING FEATURE FLOW] trade_id={trade_id} mode={activation_mode or "-"} state=start trade_date={trade_date or "-"} now_ts={now_ts}')
@@ -3969,7 +4005,13 @@ def _process_momentum_pending_feature_legs(
                 or trade.get('entry_time')
                 or ''
             ).strip()
-            if not _entry_time_reached(_raw_et, now_ts, underlying):
+            # Widened by is_pre_arm_pass (computed once at the top of this
+            # function from this same trade-level entry_time) so strike/symbol
+            # resolution below can run a few seconds early — the actual
+            # immediate-entry push later in this loop still checks
+            # is_pre_arm_pass itself and refuses to fire early, so this widening
+            # alone can never cause an entry before the real entry_time.
+            if not _entry_time_reached(_raw_et, now_ts, underlying) and not is_pre_arm_pass:
                 feature_col.update_one(
                     {'_id': _doc_id, 'status': 'processing'},
                     {'$set': {'status': 'active', 'processing_started_at': None}},
@@ -4344,6 +4386,23 @@ def _process_momentum_pending_feature_legs(
         is_instant_entry = str(feat_doc.get('feature') or '') == 'pending_entry'
 
         if is_instant_entry:
+            # Pre-arm pass (real entry_time not yet reached — see is_pre_arm_pass
+            # above): strike/expiry/symbol/token were already resolved and
+            # persisted just above (unconditionally), which is the whole point —
+            # but this leg must NOT actually enter yet. Stop here, reset to
+            # 'active', and wait for the real entry_time tick, which will find
+            # strike/token already locked and take the fast path at the top of
+            # this loop (_strike_locked) with a price read fresh at that time.
+            if is_pre_arm_pass:
+                entry_print(f'[PRE-ARM] leg={leg_id} strike/symbol resolved ahead of entry_time — not entering yet')
+                try:
+                    feature_col.update_one(
+                        {'_id': feat_doc['_id'], 'status': 'processing'},
+                        {'$set': {'status': 'active', 'processing_started_at': None}},
+                    )
+                except Exception:
+                    pass
+                continue
             # ── No-momentum lazy leg: enter immediately on current price ──────
             if current_price <= 0:
                 # print(
@@ -4617,10 +4676,34 @@ def _process_momentum_pending_feature_legs(
         if activation_mode == 'live':
             try:
                 from features.live_order_manager import place_live_entry_order as _place_entry
-                broker_result = _place_entry(
-                    db, trade, new_leg, leg_cfg, symbol,
-                    actual_quantity * lot_size, entry_price,
-                )
+
+                # Same Phase 4 async Dhan bridge as _build_mode_entry_order_payload
+                # (execution_socket.py:~1205) and _queue_live_broker_pending_momentum_entry
+                # (~3567) — this is the ONE order-placement call site in this file that
+                # was still sync-only, and it's the primary "first scheduled entry_time"
+                # path (the exact "100,000 at 09:16:00" scenario), so it's the one that
+                # mattered most. Falls back to the unchanged sync call below on any
+                # exception, non-Dhan broker, or the flag being off — same safety net.
+                broker_result = None
+                try:
+                    from features.async_live_order_manager import (
+                        async_live_entry_enabled,
+                        place_live_entry_order_async_bridge,
+                    )
+                    if async_live_entry_enabled():
+                        broker_result = place_live_entry_order_async_bridge(
+                            trade, new_leg, leg_cfg, symbol,
+                            actual_quantity * lot_size, entry_price,
+                        )
+                except Exception as exc:
+                    log.debug('[ASYNC LIVE ORDER] bridge unavailable, falling back to sync: %s', exc)
+                    broker_result = None
+
+                if broker_result is None:
+                    broker_result = _place_entry(
+                        db, trade, new_leg, leg_cfg, symbol,
+                        actual_quantity * lot_size, entry_price,
+                    )
                 order_id = str(broker_result.get('order_id') or '').strip()
                 if not order_id:
                     pending_leg_order_error = str(broker_result.get('error') or 'live_order_failed')
@@ -5743,6 +5826,8 @@ def _try_enter_pending_leg(db: MongoData, trade: dict, leg: dict,
         except Exception as _dex:
             log.warning('[PRE-ENTRY DELTA] check error leg=%s: %s', leg_id_str, _dex)
 
+    import time as _tdb
+    _t_write0 = _tdb.time()
     mode_entry_order = _build_mode_entry_order_payload(
         db,
         trade,
@@ -5915,6 +6000,9 @@ def _try_enter_pending_leg(db: MongoData, trade: dict, leg: dict,
                     log.warning('recost feature status triggered error leg=%s: %s', leg_id_str, _rce)
 
         mark_execute_order_dirty_from_trade(trade)
+        print(f"[ENTRY DB WRITE] trade_id={trade.get('_id')} leg={leg_id_log} "
+              f"symbol={symbol} strike={strike} price={entry_price} "
+              f"took={(_tdb.time()-_t_write0)*1000:.0f}ms", flush=True)
         return True, None
     except Exception as exc:
         log.error('_try_enter_pending_leg error: %s', exc)
@@ -6193,6 +6281,47 @@ def _entry_time_reached(entry_time_raw: str, now_ts: str, underlying: str = '') 
     et_norm = raw.replace(' ', 'T')[:19]
     now_norm = str(now_ts or '').replace(' ', 'T')[:19]
     return bool(et_norm) and now_norm >= et_norm
+
+
+def _entry_time_pre_arm_window(entry_time_raw: str, now_ts: str, lead_seconds: int, underlying: str = '') -> bool:
+    """
+    True only in the window strictly BEFORE _entry_time_reached() would return
+    True, and within `lead_seconds` of it — lets strike/expiry/symbol resolution
+    (never the actual entry) run a few seconds ahead of the real entry-time gate.
+    See _entry_time_reached's own docstring for the HH:MM(:SS)/date-separator
+    conventions mirrored here. NSE-only by design, same as that function's
+    explicit crypto exclusion — a crypto trade's entry_time already means an
+    open multi-hour window, not a single scheduled second, so "seconds before"
+    isn't a meaningful concept there.
+    """
+    raw = str(entry_time_raw or '').strip()
+    if not raw or lead_seconds <= 0:
+        return False
+    from features.delta_event import is_crypto_underlying
+    if is_crypto_underlying(underlying):
+        return False
+
+    def _hhmmss_to_seconds(text: str) -> int | None:
+        text = text.strip()
+        if len(text) >= 16:
+            text = text[11:19]
+        parts = text.split(':')
+        if len(parts) < 2:
+            return None
+        try:
+            hh = int(parts[0])
+            mm = int(parts[1])
+            ss = int(parts[2]) if len(parts) > 2 and parts[2] else 0
+            return hh * 3600 + mm * 60 + ss
+        except ValueError:
+            return None
+
+    et_seconds = _hhmmss_to_seconds(raw)
+    now_seconds = _hhmmss_to_seconds(str(now_ts or ''))
+    if et_seconds is None or now_seconds is None:
+        return False
+    remaining = et_seconds - now_seconds
+    return 0 < remaining <= lead_seconds
 
 
 def _is_crypto_underlying_local(underlying: str) -> bool:
@@ -6526,6 +6655,21 @@ def _crypto_ticker_query_clause() -> dict:
     return {'$or': [{'ticker': {'$in': underlyings}}, {'config.Ticker': {'$in': underlyings}}]}
 
 
+def is_crypto_trade_doc(doc: dict) -> bool:
+    """In-memory sibling of _crypto_ticker_query_clause — same underlying
+    classification, usable on a Python dict (e.g. db_change_watcher's
+    in-memory trade cache) instead of a Mongo query clause. Single source of
+    truth for "is this trade crypto or NSE" shared by both the query path and
+    the cache path so they can never silently disagree."""
+    from features.delta_exchange_client import DELTA_CONTRACT_VALUE
+
+    underlyings = set(DELTA_CONTRACT_VALUE.keys())
+    underlyings |= {f'{u}USD' for u in DELTA_CONTRACT_VALUE.keys()}
+    ticker = str(doc.get('ticker') or '').strip().upper()
+    config_ticker = str((doc.get('config') or {}).get('Ticker') or '').strip().upper()
+    return ticker in underlyings or config_ticker in underlyings
+
+
 def _load_running_trade_records(
     db: MongoData,
     trade_date: str,
@@ -6533,6 +6677,44 @@ def _load_running_trade_records(
     user_id: str = '',
     scope: str = '',
 ) -> list[dict]:
+    # Cache-first: db_change_watcher.state_cache is kept fresh off MongoDB
+    # Change Streams (or a bounded periodic reconcile in polling-fallback
+    # environments — see db_change_watcher.py) instead of this function
+    # querying algo_trades fresh on every call, which on the tick-driven hot
+    # path (live_tick_dispatcher._run_entries_for_mode) meant a full
+    # collection query on every single broker tick. Read-side accelerator
+    # only: whoever acts on a specific trade still re-reads that one trade
+    # fresh right before committing (unchanged, e.g. live_exit_monitor.py's
+    # lock-then-recheck), so staleness here can never cause a wrong action —
+    # only, at worst, a slightly delayed pickup bounded by the reconcile
+    # interval. user_id filtering isn't cache-backed (rare/admin-ish caller
+    # path) — falls through to the direct query below.
+    # The cache only ever holds live/fast-forward/forward-test trades (see
+    # _TradeStateCache.reconcile's activation_mode filter) — any other mode
+    # (algo-backtest, replay/analysis callers, etc.) must always fall through
+    # to the direct query below. Getting this wrong would silently return an
+    # EMPTY list instead of falling back, not a slow-but-correct result.
+    # Shard-safety filter — see shared/features/shard_config.py. A no-op
+    # (owns_user always True) unless SHARD_COUNT is explicitly configured
+    # above 1, in which case this is what stops a monitor loop running in
+    # process B from also acting on a trade that process A already owns —
+    # without this, running more than one algo.trade process would mean
+    # every process independently places orders for every user's trade.
+    from features.shard_config import owns_user
+
+    if activation_mode in ('live', 'fast-forward', 'forward-test') and not str(user_id or '').strip():
+        try:
+            from features.db_change_watcher import db_change_watcher
+            state_cache = db_change_watcher.state_cache
+            if state_cache.is_ready():
+                cached_docs = state_cache.get_active(activation_mode, trade_date=trade_date, scope=scope)
+                serialized_records = [_serialize_trade_record(item) for item in cached_docs]
+                serialized_records = [r for r in serialized_records if owns_user(r.get('user_id'))]
+                serialized_records.sort(key=lambda r: str(r.get('creation_ts') or ''))
+                return _attach_broker_configuration_details(db, serialized_records)
+        except Exception as exc:
+            log.debug('[_load_running_trade_records] cache read failed, falling back to Mongo: %s', exc)
+
     query = _build_trade_query(
         trade_date,
         activation_mode=activation_mode,
@@ -6553,6 +6735,7 @@ def _load_running_trade_records(
         query = {'$and': [query, {'$nor': [_crypto_ticker_query_clause()]}]}
     cursor = db._db['algo_trades'].find(query).sort('creation_ts', 1)
     serialized_records = [_serialize_trade_record(item) for item in cursor]
+    serialized_records = [r for r in serialized_records if owns_user(r.get('user_id'))]
     return _attach_broker_configuration_details(db, serialized_records)
 
 
@@ -12719,8 +12902,11 @@ def _sync_entered_legs_to_history(db: MongoData, records: list[dict]) -> list[di
 # crypto, or algo-backtest replay) entries filling this pool must never make
 # a live order's entry wait. algo-backtest/reentry/other callers that don't
 # pass activation_mode keep sharing the non-live pool, unchanged from before.
-_LIVE_ENTRY_BATCH_MAX_WORKERS = 40
-_FF_ENTRY_BATCH_MAX_WORKERS = 60
+# CEILINGS, not a fixed running thread count — see live_tick_dispatcher.py's
+# matching momentum-pool constants for the full lazy-spawn/horizontal-scale
+# rationale (identical reasoning, mirrored here for the entry-batch pools).
+_LIVE_ENTRY_BATCH_MAX_WORKERS = _read_int_env('LIVE_ENTRY_BATCH_MAX_WORKERS', 3000)
+_FF_ENTRY_BATCH_MAX_WORKERS = _read_int_env('FF_ENTRY_BATCH_MAX_WORKERS', 4000)
 
 # Long-lived, lazily-created pools — reused across every tick and every
 # calling thread, instead of `with ThreadPoolExecutor(...)` spinning up and
@@ -12801,13 +12987,46 @@ def _execute_backtest_entries(
 
     entries_executed: list[dict] = []
     pool = _get_entry_batch_pool(activation_mode)
+    # records arrives sorted by creation_ts (_load_running_trade_records) —
+    # submitting them to the pool in that order would mean whichever
+    # strategy was set up earliest always lands in the pool's first "round"
+    # and whichever was set up most recently always lands in the last one,
+    # every single day, for every batch bigger than the worker count. Same
+    # subscription, systematically different execution speed by pure luck of
+    # signup time is not something any of these users signed up for. Shuffle
+    # a COPY (never mutate the caller's list) so which strategies land in an
+    # early vs. late round is randomized per tick instead of fixed forever.
+    shuffled_records = list(records)
+    random.shuffle(shuffled_records)
+
+    # One bulk re-fetch for the whole batch instead of every worker doing its
+    # own individual find_one for the same "re-fetch latest trade state"
+    # step _process_one_entry_record needs (that step exists deliberately —
+    # `records` can be a few hundred ms stale by the time a trade's turn
+    # comes up in the pool — this keeps that same freshness guarantee, it
+    # just fetches it once for N trades instead of N times). Falls back to
+    # the per-trade find_one inside _process_one_entry_record itself (pass
+    # prefetched_trade=None) if this bulk read fails or a trade is missing
+    # from its result — one failed round-trip here must not cost the whole
+    # batch its entry on this tick.
+    prefetched_by_id: dict[str, dict] = {}
+    try:
+        trade_ids = [str(r.get('_id') or '') for r in shuffled_records if r.get('_id')]
+        if trade_ids:
+            for doc in db._db['algo_trades'].find({'_id': {'$in': trade_ids}}):
+                prefetched_by_id[str(doc.get('_id') or '')] = doc
+    except Exception as exc:
+        log.debug('[_execute_backtest_entries] bulk prefetch failed, falling back to per-trade reads: %s', exc)
+        prefetched_by_id = {}
+
     futures = [
         pool.submit(
             _process_one_entry_record,
             db, record, trade_date, chain_col,
             listen_time_hhmm, listen_time_hhmmss, listen_timestamp, market_cache,
+            prefetched_by_id.get(str(record.get('_id') or '')),
         )
-        for record in records
+        for record in shuffled_records
     ]
     for future in futures:
         entries_executed.extend(future.result())  # exceptions isolated inside the helper
@@ -12823,11 +13042,18 @@ def _process_one_entry_record(
     listen_time_hhmmss: str,
     listen_timestamp: str,
     market_cache: dict | None,
+    prefetched_trade: dict | None = None,
 ) -> list[dict]:
     """
     One trade's worth of entry processing — isolated so a single trade's
     exception (bad config, transient DB hiccup, etc.) can't abort entry
     processing for every other trade in the same batch/tick.
+
+    prefetched_trade: the fresh algo_trades doc, already fetched by the
+    caller's single bulk query for the whole batch (see
+    _execute_backtest_entries) — pass None to fall back to this function's
+    own individual find_one (used by the single-trade fast path, and
+    automatically whenever a trade was missing from the bulk result).
     """
     entries_executed: list[dict] = []
 
@@ -12902,8 +13128,10 @@ def _process_one_entry_record(
             # + (' catch_up=true' if catch_up else '')
         # )
 
-        # Re-fetch latest trade state from DB
-        trade = db._db['algo_trades'].find_one({'_id': trade_id})
+        # Latest trade state — from the caller's bulk prefetch when available
+        # (the common case), else an individual re-fetch (single-trade fast
+        # path, or this trade fell out of the bulk result for some reason).
+        trade = prefetched_trade if prefetched_trade is not None else db._db['algo_trades'].find_one({'_id': trade_id})
         if not trade:
             return entries_executed
 

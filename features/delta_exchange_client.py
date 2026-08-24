@@ -868,8 +868,35 @@ def fetch_delta_open_positions(db) -> dict:
 
 
 def fetch_option_chain_rest(underlying: str, expiry: str = "") -> dict:
-    """Cold REST fetch — resolves the nearest expiry if none given, then
-    pulls the full call+put ticker set for it in one call."""
+    """
+    Cold REST fetch — pulls the full call+put ticker set for one expiry in
+    ONE bounded REST round trip.
+
+    PERF FIX: when `expiry` is already known (every real caller in the entry
+    path resolves it before calling this — see delta_event._get_delta_chain),
+    this used to STILL call list_expiries() -> list_products() (a second,
+    redundant REST round trip) just to build the `expiries` metadata field —
+    doubling this function's latency on every REST-fallback hit for no
+    reason. Skipped now unless expiry is genuinely empty (the only case that
+    actually needs the expiry list, to pick expiries[0] as the default).
+    This makes the REST fallback path a single, bounded, predictable call
+    (~100-300ms typically) instead of a variable multi-hop chain — so entry
+    price resolution no longer needs to gamble on whether WS subscription
+    happened to warm up in time; worst case is always this one call, not an
+    uncertain wait.
+    """
+    if expiry:
+        data = _get("/v2/tickers", {
+            "contract_types": "call_options,put_options",
+            "underlying_asset_symbols": underlying,
+            "expiry_date": expiry,
+        })
+        tickers = data.get("result", []) if data.get("success") else []
+        payload = build_chain_from_tickers(underlying, expiry, tickers)
+        payload["expiries"] = []  # caller already has/doesn't need the full list
+        payload["source"] = "rest"
+        return payload
+
     expiries = list_expiries(underlying)
     if not expiries:
         return {
@@ -877,7 +904,7 @@ def fetch_option_chain_rest(underlying: str, expiry: str = "") -> dict:
             "spot_price": 0.0, "atm_strike": 0.0, "strike_interval": 0.0,
             "chain": {"CE": [], "PE": []}, "source": "rest",
         }
-    resolved_expiry = expiry or expiries[0]
+    resolved_expiry = expiries[0]
 
     data = _get("/v2/tickers", {
         "contract_types": "call_options,put_options",

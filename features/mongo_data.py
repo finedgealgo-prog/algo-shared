@@ -7,12 +7,24 @@ Single bulk-load from MongoDB — no per-candle queries during backtest.
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 from collections.abc import Mapping
 from pymongo import MongoClient
 from pymongo import monitoring
 from pymongo import ASCENDING, DESCENDING
+
+
+def _read_int_env(name: str, default: int) -> int:
+    raw = str(os.getenv(name) or '').strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+        return value if value > 0 else default
+    except ValueError:
+        return default
 
 MONGO_LIVE_DB_CONNECT = False  # True = VPS live DB | False = Local MongoDB
 
@@ -198,11 +210,25 @@ class MongoData:
                         event_listeners=[self._command_logger],
                         appname="option-algo",
                         # Explicit (not relying on the pymongo default) so it's
-                        # sized deliberately against the batch entry-processing
-                        # worker pool (see _MOMENTUM_BATCH_MAX_WORKERS in
-                        # live_tick_dispatcher.py) plus headroom for this same
-                        # process's normal API request handling.
-                        maxPoolSize=150,
+                        # sized deliberately against the batch entry/momentum
+                        # worker pool CEILINGS (_LIVE_ENTRY_BATCH_MAX_WORKERS +
+                        # _FF_ENTRY_BATCH_MAX_WORKERS in execution_socket.py,
+                        # _LIVE_MOMENTUM_BATCH_MAX_WORKERS + _FF_MOMENTUM_BATCH_
+                        # MAX_WORKERS in live_tick_dispatcher.py — default up to
+                        # 14,000 combined if every pool is fully busy at once,
+                        # ThreadPoolExecutor only spawns threads lazily as real
+                        # work arrives, so this is a ceiling, not a steady-state
+                        # count) plus headroom for this same process's normal
+                        # API request handling. Each thread only actually holds
+                        # a connection for its brief DB read/write, not for the
+                        # broker-API-call portion of its work, so this doesn't
+                        # need to equal the worker count 1:1 — kept comfortably
+                        # above realistic simultaneous DB usage rather than
+                        # exactly matching worst-case thread count. Env-
+                        # configurable (same reasoning as the pool ceilings
+                        # themselves) so a mass-entry day's real Mongo capacity
+                        # is an ops dial, not a code change.
+                        maxPoolSize=_read_int_env('MONGO_MAX_POOL_SIZE', 800),
                         minPoolSize=10,
                     )
                     self._client_cache[uri] = cached_client

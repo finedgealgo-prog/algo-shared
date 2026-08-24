@@ -291,10 +291,30 @@ class _DeltaTickerManager:
 
     # ── reads ────────────────────────────────────────────────────────────────
 
-    def get_chain_snapshot(self, underlying: str, expiry: str) -> dict | None:
-        """Returns a chain built from cached WS ticks if we have a fresh
-        (< _STALE_AFTER_SECONDS old) tick for every subscribed symbol of this
-        (underlying, expiry); otherwise None so the caller falls back to REST."""
+    def get_chain_snapshot(self, underlying: str, expiry: str, *, min_fresh_ratio: float = 0.5) -> dict | None:
+        """
+        Returns a chain built from cached WS ticks — BEST-EFFORT, not
+        all-or-nothing. Originally this required a fresh tick for EVERY
+        subscribed symbol before returning anything at all; on a chain with
+        40-80 strikes, one illiquid far-OTM strike going >8s without a tick
+        (routine for low-interest strikes) silently forced a REST fallback
+        for the WHOLE chain — including the near-ATM strikes an entry
+        actually needed, which already had fresh ticks. That REST round
+        trip (fetch_option_chain_rest) was re-adding multi-second latency
+        at entry time even after crypto_leg_prewarm.py warmed the
+        subscription — this was the remaining piece of the "why isn't
+        entry <1s" gap.
+
+        Now: build the chain from whatever IS fresh, dropping only the
+        stale/missing symbols. Only returns None if fewer than
+        min_fresh_ratio of the subscribed symbols have a fresh tick — a
+        genuinely cold/just-subscribed chain still correctly falls back to
+        REST, but one quiet strike among dozens of active ones no longer
+        does. Strike selection (select_strike_live) only ever needs the
+        strikes near spot/ATM to resolve an ATM/OTMn/ITMn entry_kind — those
+        are exactly the ones ticking most often, so they're the least
+        likely to ever be the missing ones.
+        """
         symbols = self._subscriptions.get((underlying, expiry))
         if not symbols:
             return None
@@ -302,15 +322,22 @@ class _DeltaTickerManager:
         now = time.monotonic()
         with self._lock:
             tickers = []
+            fresh_count = 0
             for symbol in symbols:
                 seen_at = self._ticker_seen_at.get(symbol)
                 if seen_at is None or (now - seen_at) > _STALE_AFTER_SECONDS:
-                    return None
+                    continue
+                fresh_count += 1
                 tickers.append(self._ticker_cache[symbol])
+
+        fresh_ratio = fresh_count / len(symbols) if symbols else 0.0
+        if not tickers or fresh_ratio < min_fresh_ratio:
+            return None
 
         payload = build_chain_from_tickers(underlying, expiry, tickers)
         payload["expiries"] = []  # filled in by the router from a cheap cached list, not re-fetched here
         payload["source"] = "ws"
+        payload["fresh_ratio"] = fresh_ratio
         return payload
 
     def get_ticker(self, symbol: str) -> dict | None:

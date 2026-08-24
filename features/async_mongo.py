@@ -22,11 +22,23 @@ DB server of total connections when both are under load at once.
 
 from __future__ import annotations
 
+import os
 import threading
 
 from motor.motor_asyncio import AsyncIOMotorClient
 
 from features.mongo_data import MONGO_URI, DB_NAME  # reuse the exact same URI/DB as the sync client
+
+
+def _read_int_env(name: str, default: int) -> int:
+    raw = str(os.getenv(name) or '').strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+        return value if value > 0 else default
+    except ValueError:
+        return default
 
 _client_lock = threading.Lock()
 _client: AsyncIOMotorClient | None = None
@@ -50,7 +62,16 @@ def get_async_client() -> AsyncIOMotorClient:
                     MONGO_URI,
                     serverSelectionTimeoutMS=5000,
                     appname="option-algo-async",
-                    maxPoolSize=150,
+                    # Raised alongside execution_socket.py/live_tick_dispatcher.py's
+                    # entry+momentum batch pool ceilings (Phase 6, default 3000-4000)
+                    # — each thread only holds a connection briefly per read/write
+                    # (same reasoning as mongo_data.py's own pool), so this doesn't
+                    # need to equal the worker ceiling 1:1, just keep enough headroom
+                    # that Mongo access doesn't become the new bottleneck. Env-
+                    # configurable for the same reason the pool ceilings are — a
+                    # mass-entry day's real Mongo capacity should be an ops dial,
+                    # not a code change.
+                    maxPoolSize=_read_int_env('ASYNC_MONGO_MAX_POOL_SIZE', 800),
                     minPoolSize=10,
                 )
     return _client

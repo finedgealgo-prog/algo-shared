@@ -118,12 +118,24 @@ def broker_live_tick(
     from features.execution_socket import _build_trade_query
 
     if running_trades is None:
-        _trade_query = _build_trade_query(
-            trade_date,
-            activation_mode=activation_mode,
-            statuses=[RUNNING_STATUS],
-        )
-        running_trades = list(db._db['algo_trades'].find(_trade_query))
+        # Token-indexed lookup first (active_position_index.py) — avoids
+        # loading EVERY running trade for this mode on every single tick.
+        # Falls back to the original full-scan query, unchanged, whenever
+        # the index isn't ready (e.g. just after a restart) — never trades
+        # correctness for speed. See active_position_index.py's docstring
+        # for why this is a safe, logic-preserving change (selection only,
+        # process_broker_tick's own SL/TP/TSL logic is untouched).
+        from features.active_position_index import get_running_trades_for_tick
+        indexed_trades = get_running_trades_for_tick(db, activation_mode, trade_date, broker_ltp_map)
+        if indexed_trades is not None:
+            running_trades = indexed_trades
+        else:
+            _trade_query = _build_trade_query(
+                trade_date,
+                activation_mode=activation_mode,
+                statuses=[RUNNING_STATUS],
+            )
+            running_trades = list(db._db['algo_trades'].find(_trade_query))
 
     ctx = TickContext(
         db=db,

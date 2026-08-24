@@ -38,6 +38,7 @@ Source mapping (dhan_broker.py's DhanAdapter.place_order):
 from __future__ import annotations
 
 import logging
+import os
 import time
 from typing import Any
 
@@ -66,10 +67,37 @@ class AsyncDhanOrderError(Exception):
 _client: httpx.AsyncClient | None = None
 
 
+def _read_int_env(name: str, default: int) -> int:
+    raw = str(os.getenv(name) or '').strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+        return value if value > 0 else default
+    except ValueError:
+        log.warning('[async_dhan_order] invalid %s=%r, using default %d', name, raw, default)
+        return default
+
+
 def _get_client() -> httpx.AsyncClient:
     global _client
     if _client is None:
-        _client = httpx.AsyncClient(timeout=_DEFAULT_TIMEOUT_SECONDS)
+        # Explicit limits, env-configurable — httpx's own default
+        # (max_connections=100) would silently become the real concurrency
+        # ceiling once the calling thread pools (execution_socket.py/
+        # live_tick_dispatcher.py's entry and momentum batch pools, also
+        # env-configurable, default ceiling 3000-4000) are sized past 100 for
+        # a mass-entry burst. Mirrors the reference doc's own connection-
+        # pooling example (Section 12) — a higher ceiling here costs nothing
+        # at today's traffic, since a client only ever opens as many
+        # connections as it actually has concurrent in-flight requests.
+        _client = httpx.AsyncClient(
+            timeout=_DEFAULT_TIMEOUT_SECONDS,
+            limits=httpx.Limits(
+                max_connections=_read_int_env('DHAN_ASYNC_MAX_CONNECTIONS', 3000),
+                max_keepalive_connections=_read_int_env('DHAN_ASYNC_MAX_KEEPALIVE_CONNECTIONS', 500),
+            ),
+        )
     return _client
 
 

@@ -659,7 +659,27 @@ class _LiveQuoteHub:
 
     def _collect_mtm_updates(self, session: _LiveQuoteSession, mode: str, force: bool) -> list[dict]:
         from features.broker_gateway import broker_ticker_manager
-        ltp_map = broker_ticker_manager.ltp_map or {}
+        # BUG FIX: this only ever read Kite/Dhan's ltp_map — a crypto leg's
+        # token is a Delta symbol string (e.g. "C-BTC-83000-040926", see
+        # delta_event.resolve_live_pending_entry_snapshot's "token: symbol"
+        # convention), which never appears as a key in broker_ticker_manager
+        # (NSE-only). Every crypto leg's lookup below silently missed,
+        # _compute_strategy_mtm always returned None for it, and
+        # _collect_mtm_updates skipped it forever — MTM never updated for a
+        # fast-forward/live crypto strategy via this socket, no matter how
+        # many Delta ticks arrived. Merging in Delta's per-underlying ltp
+        # maps (same {symbol: raw_ltp} shape, no key collision with NSE's
+        # numeric-token keys) makes this function crypto-aware for free —
+        # every other line here (PnL math, change-detection, batching mode)
+        # is broker-agnostic already and needs no change.
+        ltp_map = dict(broker_ticker_manager.ltp_map or {})
+        try:
+            from features.delta_exchange_ws import delta_ticker_manager
+            from features.crypto_leg_prewarm import CRYPTO_UNDERLYINGS
+            for underlying in CRYPTO_UNDERLYINGS:
+                ltp_map.update(delta_ticker_manager.get_ltp_map(underlying))
+        except Exception:
+            pass
         changed: list[dict] = []
         for strategy_id, legs in session.mtm_legs.items():
             if session.mtm_mode.get(strategy_id, "regular") != mode:
