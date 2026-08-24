@@ -324,11 +324,12 @@ class CentralTickClient:
                 from features.live_tick_dispatcher import live_tick_dispatcher
                 from features.runtime_mode_registry import runtime_mode_registry
                 if (
-                    runtime_mode_registry.has_active_mode("live") or
-                    runtime_mode_registry.has_active_mode("fast-forward") or
-                    runtime_mode_registry.has_active_mode("forward-test")
+                    runtime_mode_registry.has_active_mode("live", "nse") or
+                    runtime_mode_registry.has_active_mode("fast-forward", "nse") or
+                    runtime_mode_registry.has_active_mode("forward-test", "nse")
                 ):
                     live_tick_dispatcher.dispatch_tick(
+                        scope="nse",
                         trade_date=trade_date,
                         now_ts=now_ts,
                         now_minute=now_minute,

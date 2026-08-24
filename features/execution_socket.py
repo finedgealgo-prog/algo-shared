@@ -1774,10 +1774,6 @@ def _build_live_pending_entry_snapshot(
         leg_cfg,
         now_ts=now_ts,
     ) or {}
-    from features.delta_event import is_crypto_underlying
-    _ticker = str((trade.get('strategy') or {}).get('Ticker') or (trade.get('config') or {}).get('Ticker') or trade.get('ticker') or '')
-    if is_crypto_underlying(_ticker):
-        print(f"[CRYPTO ENTRY CHECK] snapshot trade_id={trade.get('_id')} leg_id={leg_cfg.get('id')} ticker={_ticker} option={leg_cfg.get('ContractType') or leg_cfg.get('InstrumentKind')} result={result}", flush=True)
     return result
 
 
@@ -4034,7 +4030,6 @@ def _process_momentum_pending_feature_legs(
                     if _delta_locked_ltp <= 0:
                         _delta_locked_ltp = _safe_float(fetch_option_ticker_rest(symbol))
                         _delta_ltp_source = 'rest'
-                    print(f"[CRYPTO ENTRY CHECK] locked-leg price refresh trade_id={trade_id} leg_id={leg_id} symbol={symbol} ws_ltp_map_hit={_ws_ltp_for_locked} resolved_ltp={_delta_locked_ltp} source={_delta_ltp_source}", flush=True)
                     if _delta_locked_ltp > 0:
                         _chain_ltp = _delta_locked_ltp
                     else:
@@ -6519,11 +6514,24 @@ async def emit_broker_settings_for_user(user_id: str, activation_mode: str = '')
     return delivered
 
 
+def _crypto_ticker_query_clause() -> dict:
+    """Same underlying-matching shape used across the codebase to tell a
+    crypto (Delta BTC/ETH) trade apart from an NSE one by its stored ticker —
+    mirrors delta_event.normalize_crypto_underlying for a query context where
+    that function itself can't be used directly."""
+    from features.delta_exchange_client import DELTA_CONTRACT_VALUE
+
+    underlyings = list(DELTA_CONTRACT_VALUE.keys())
+    underlyings += [f'{u}USD' for u in DELTA_CONTRACT_VALUE.keys()]
+    return {'$or': [{'ticker': {'$in': underlyings}}, {'config.Ticker': {'$in': underlyings}}]}
+
+
 def _load_running_trade_records(
     db: MongoData,
     trade_date: str,
     activation_mode: str = 'algo-backtest',
     user_id: str = '',
+    scope: str = '',
 ) -> list[dict]:
     query = _build_trade_query(
         trade_date,
@@ -6534,6 +6542,15 @@ def _load_running_trade_records(
     normalized_user_id = str(user_id or '').strip()
     if normalized_user_id:
         query['user_id'] = normalized_user_id
+    # scope is opt-in — every existing caller keeps seeing NSE + crypto trades
+    # together (unchanged). Only the per-market monitor supervisors pass an
+    # explicit scope so NSE's monitor never loads/processes crypto trades and
+    # vice versa (see live_fast_monitor.py, live_entry_monitor.py, etc).
+    normalized_scope = str(scope or '').strip().lower()
+    if normalized_scope == 'crypto':
+        query = {'$and': [query, _crypto_ticker_query_clause()]}
+    elif normalized_scope == 'nse':
+        query = {'$and': [query, {'$nor': [_crypto_ticker_query_clause()]}]}
     cursor = db._db['algo_trades'].find(query).sort('creation_ts', 1)
     serialized_records = [_serialize_trade_record(item) for item in cursor]
     return _attach_broker_configuration_details(db, serialized_records)
@@ -10552,7 +10569,7 @@ def _process_backtest_trade_tick(
                 _new_ids = _requeue_original_legs_bt(db, _reentry_trade, trade_id, strategy_cfg, now_ts, reentry_type=_ore_type)
                 if _new_ids:
                     _reentry_trade = db._db['algo_trades'].find_one({'_id': trade_id}) or _reentry_trade
-                    _reentry_entries = _execute_backtest_entries(db, [_serialize_trade_record(_reentry_trade)], now_time, now_ts, market_cache=market_cache)
+                    _reentry_entries = _execute_backtest_entries(db, [_serialize_trade_record(_reentry_trade)], now_time, now_ts, market_cache=market_cache, activation_mode=activation_mode)
                     _sync_overall_strategy_feature_status(db, trade, now_ts, current_mtm=current_trade_mtm, overall_sl_done=_ore_done + 1, overall_tgt_done=_ort_done)
                     # print('[OVERALL REENTRY QUEUED]', {'mode': 'backtest', 'trade_id': trade_id, 'reason': 'overall_sl', 'reentry_type': _ore_type, 'reentry_done': _ore_done + 1, 'legs_queued': _new_ids, 'immediate_entries': len(_reentry_entries)})
                     mark_strategy_activity(trade, 'overall_reentry', {
@@ -10600,7 +10617,7 @@ def _process_backtest_trade_tick(
                 _new_ids = _requeue_original_legs_bt(db, _reentry_trade, trade_id, strategy_cfg, now_ts, reentry_type=_ort_type)
                 if _new_ids:
                     _reentry_trade = db._db['algo_trades'].find_one({'_id': trade_id}) or _reentry_trade
-                    _reentry_entries = _execute_backtest_entries(db, [_serialize_trade_record(_reentry_trade)], now_time, now_ts, market_cache=market_cache)
+                    _reentry_entries = _execute_backtest_entries(db, [_serialize_trade_record(_reentry_trade)], now_time, now_ts, market_cache=market_cache, activation_mode=activation_mode)
                     _sync_overall_strategy_feature_status(db, trade, now_ts, current_mtm=current_trade_mtm, overall_sl_done=_ore_done, overall_tgt_done=_ort_done + 1)
                     # print('[OVERALL REENTRY QUEUED]', {'mode': 'backtest', 'trade_id': trade_id, 'reason': 'overall_target', 'reentry_type': _ort_type, 'reentry_done': _ort_done + 1, 'legs_queued': _new_ids, 'immediate_entries': len(_reentry_entries)})
                     try:
@@ -12686,38 +12703,55 @@ def _sync_entered_legs_to_history(db: MongoData, records: list[dict]) -> list[di
 
 # ─── Backtest entry executor ──────────────────────────────────────────────────
 
-# Bounded worker count for parallel per-trade entry processing — mirrors
-# live_tick_dispatcher._MOMENTUM_BATCH_MAX_WORKERS exactly (same sizing
-# rationale: capped concurrent Mongo connections / broker order calls, not
-# unbounded one-thread-per-trade). Before this, N strategies sharing the same
+# Bounded worker count for parallel per-trade entry processing — same
+# sizing rationale as live_tick_dispatcher's momentum batch pools: capped
+# concurrent Mongo connections / broker order calls, not unbounded
+# one-thread-per-trade. Before this, N strategies sharing the same
 # entry_time were processed strictly one after another on the single live/
 # fast-forward/forward-test tick-worker thread — with N=1000 that turned a
 # millisecond-scale operation into a multi-second serial queue, and also
 # delayed SL/target checks for every other running trade on that same tick
 # (see live_tick_dispatcher._mode_worker_loop, which calls this then
 # broker_live_tick on the same thread).
-_ENTRY_BATCH_MAX_WORKERS = 90
+#
+# Split live into its own dedicated pool — same reasoning as
+# live_tick_dispatcher._get_momentum_batch_pool: a burst of fast-forward (or
+# crypto, or algo-backtest replay) entries filling this pool must never make
+# a live order's entry wait. algo-backtest/reentry/other callers that don't
+# pass activation_mode keep sharing the non-live pool, unchanged from before.
+_LIVE_ENTRY_BATCH_MAX_WORKERS = 40
+_FF_ENTRY_BATCH_MAX_WORKERS = 60
 
-# Long-lived, lazily-created pool — reused across every tick and every
+# Long-lived, lazily-created pools — reused across every tick and every
 # calling thread, instead of `with ThreadPoolExecutor(...)` spinning up and
-# tearing down 90 OS threads on every single tick (live/fast-forward tick
+# tearing down worker threads on every single tick (live/fast-forward tick
 # every ~250ms-1s). Thread creation/teardown is a real syscall cost; at
 # continuous tick rates that churn adds up to genuine CPU overhead for no
 # benefit, since the same bounded worker count is needed every time anyway.
-_entry_batch_pool: ThreadPoolExecutor | None = None
+_live_entry_batch_pool: ThreadPoolExecutor | None = None
+_ff_entry_batch_pool: ThreadPoolExecutor | None = None
 _entry_batch_pool_lock = threading.Lock()
 
 
-def _get_entry_batch_pool() -> ThreadPoolExecutor:
-    global _entry_batch_pool
-    if _entry_batch_pool is None:
+def _get_entry_batch_pool(activation_mode: str = '') -> ThreadPoolExecutor:
+    global _live_entry_batch_pool, _ff_entry_batch_pool
+    if activation_mode == 'live':
+        if _live_entry_batch_pool is None:
+            with _entry_batch_pool_lock:
+                if _live_entry_batch_pool is None:
+                    _live_entry_batch_pool = ThreadPoolExecutor(
+                        max_workers=_LIVE_ENTRY_BATCH_MAX_WORKERS,
+                        thread_name_prefix="entry_batch_live",
+                    )
+        return _live_entry_batch_pool
+    if _ff_entry_batch_pool is None:
         with _entry_batch_pool_lock:
-            if _entry_batch_pool is None:
-                _entry_batch_pool = ThreadPoolExecutor(
-                    max_workers=_ENTRY_BATCH_MAX_WORKERS,
-                    thread_name_prefix="entry_batch",
+            if _ff_entry_batch_pool is None:
+                _ff_entry_batch_pool = ThreadPoolExecutor(
+                    max_workers=_FF_ENTRY_BATCH_MAX_WORKERS,
+                    thread_name_prefix="entry_batch_ff",
                 )
-    return _entry_batch_pool
+    return _ff_entry_batch_pool
 
 
 def _execute_backtest_entries(
@@ -12726,6 +12760,7 @@ def _execute_backtest_entries(
     listen_time: str,
     listen_timestamp: str,
     market_cache: dict | None = None,
+    activation_mode: str = '',
 ) -> list[dict]:
     """
     For each strategy whose entry_time matches listen_time, ensure legs are
@@ -12765,7 +12800,7 @@ def _execute_backtest_entries(
         )
 
     entries_executed: list[dict] = []
-    pool = _get_entry_batch_pool()
+    pool = _get_entry_batch_pool(activation_mode)
     futures = [
         pool.submit(
             _process_one_entry_record,
@@ -12824,7 +12859,6 @@ def _process_one_entry_record(
             # tick) rather than requiring listen_time to land on the exact second.
             entry_time_match = False
             entry_time_past = _entry_time_reached(record.get('entry_time') or '', listen_timestamp, record.get('ticker') or '')
-            print(f"[CRYPTO ENTRY CHECK] trade_id={trade_id} ticker={record.get('ticker')} entry_time={record.get('entry_time')} listen_timestamp={listen_timestamp} entry_time_past={entry_time_past}", flush=True)
         elif record_entry_time_hhmmss and len(record_entry_time_hhmmss) >= 8 and listen_time_hhmmss:
             entry_time_match = (record_entry_time_hhmmss == listen_time_hhmmss)
             entry_time_past = (listen_time_hhmmss > record_entry_time_hhmmss)
@@ -12848,8 +12882,6 @@ def _process_one_entry_record(
                 }) > 0
             except Exception:
                 already_entered = True  # safe: don't double-enter on error
-            if is_crypto_underlying(record.get('ticker') or ''):
-                print(f"[CRYPTO ENTRY CHECK] trade_id={trade_id} already_entered={already_entered}", flush=True)
             if already_entered:
                 return entries_executed
             # No legs entered yet but listen_time > entry_time → instant catch-up entry
@@ -12858,8 +12890,6 @@ def _process_one_entry_record(
             catch_up = False
 
         if not entry_time_match and not catch_up:
-            if is_crypto_underlying(record.get('ticker') or ''):
-                print(f"[CRYPTO ENTRY CHECK] trade_id={trade_id} BLOCKED — entry_time_match={entry_time_match} catch_up={catch_up}", flush=True)
             return entries_executed
 
         # print(
@@ -12900,9 +12930,6 @@ def _process_one_entry_record(
                 lot_size = db.get_lot_size(trade_date, underlying)
             except Exception:
                 lot_size = 75
-
-        if is_crypto_underlying(underlying):
-            print(f"[CRYPTO ENTRY CHECK] trade_id={trade_id} PASSED gate — underlying={underlying} lot_size={lot_size} legs_in_trade={len(trade.get('legs') or [])} proceeding_to_try_enter", flush=True)
 
         trade_record_enriched = _populate_legs_from_history(db, [_serialize_trade_record(trade)])
         enriched_trade = trade_record_enriched[0] if trade_record_enriched else {'legs': [], 'pending_feature_legs': []}
@@ -13252,6 +13279,7 @@ def run_backtest_simulation_step(
             listen_hhmm,
             normalized_timestamp,
             market_cache=market_cache,
+            activation_mode=activation_mode,
         )
         if entries_executed:
             synced_trade_ids: dict[str, dict] = {}

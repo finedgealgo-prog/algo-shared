@@ -79,11 +79,19 @@ def _now_ist_ts() -> str:
 class LegRangeMonitor:
     """Asyncio-based per-leg BTST Range Breakout watcher, ticking every second."""
 
-    def __init__(self) -> None:
+    def __init__(self, scope: str = 'nse') -> None:
+        # "nse" or "crypto" — see runtime_mode_registry.py's module docstring.
+        # BTST Range Breakout legs are NSE-options-specific in practice
+        # (strike/expiry resolution), so the crypto-scoped instance's trade
+        # cache is expected to simply come back empty via the scope filter
+        # below — same behavior crypto trades already got today (silently
+        # no-op'd/logged, never actually breakout-eligible), just without the
+        # wasted per-tick work and log noise.
+        self.scope = scope
         self._loop: asyncio.AbstractEventLoop | None = None
         self._running: bool = False
         self._task: asyncio.Task | None = None
-        self._executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix='leg-range')
+        self._executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix=f'leg-range-{scope}')
         self._db = None
 
         self._trades_cache: list[dict] = []
@@ -165,15 +173,22 @@ class LegRangeMonitor:
 
     def _reload_range_leg_trades_cache(self) -> None:
         try:
-            trades = list(self._db._db['algo_trades'].find({
+            from features.execution_socket import _crypto_ticker_query_clause
+
+            query: dict = {
                 'trade_status': 1,
                 'activation_mode': {'$in': ['live', 'forward-test', 'fast-forward']},
                 'status': RUNNING_STATUS,
-            }))
+            }
+            if self.scope == 'crypto':
+                query = {'$and': [query, _crypto_ticker_query_clause()]}
+            elif self.scope == 'nse':
+                query = {'$and': [query, {'$nor': [_crypto_ticker_query_clause()]}]}
+            trades = list(self._db._db['algo_trades'].find(query))
             self._trades_cache = trades
             self._cache_loaded_at = time.monotonic()
         except Exception as exc:
-            log.exception('[LegRangeMonitor] _reload_range_leg_trades_cache error: %s', exc)
+            log.exception('[LegRangeMonitor] _reload_range_leg_trades_cache error scope=%s: %s', self.scope, exc)
 
     def _ensure_cycles_exist(self, trade: dict, today: str) -> None:
         """
@@ -544,22 +559,21 @@ class LegRangeMonitor:
         return 0.0
 
 
-# ─── Module-level singleton ────────────────────────────────────────────────────
+# ─── Module-level singletons, one per scope ────────────────────────────────────
 
-_monitor: LegRangeMonitor | None = None
-
-
-def get_monitor() -> LegRangeMonitor:
-    global _monitor
-    if _monitor is None:
-        _monitor = LegRangeMonitor()
-    return _monitor
+_monitors: dict[str, LegRangeMonitor] = {}
 
 
-def start(loop: asyncio.AbstractEventLoop) -> None:
-    get_monitor().start(loop)
+def get_monitor(scope: str = 'nse') -> LegRangeMonitor:
+    if scope not in _monitors:
+        _monitors[scope] = LegRangeMonitor(scope=scope)
+    return _monitors[scope]
 
 
-def stop() -> None:
-    if _monitor:
-        _monitor.stop()
+def start(loop: asyncio.AbstractEventLoop, scope: str = 'nse') -> None:
+    get_monitor(scope).start(loop)
+
+
+def stop(scope: str = 'nse') -> None:
+    if scope in _monitors:
+        _monitors[scope].stop()

@@ -131,24 +131,19 @@ def _build_crypto_tick_additions(db: MongoData, activation_mode: str) -> tuple[d
             },
             {'ticker': 1, 'config.Ticker': 1},
         ))
-        print(f"[CRYPTO TICK DEBUG] activation_mode={activation_mode} matched_trade_count={len(matched_docs)} docs={matched_docs}", flush=True)
         for doc in matched_docs:
             raw_ticker = str(doc.get('ticker') or (doc.get('config') or {}).get('Ticker') or '')
             crypto_underlying = normalize_crypto_underlying(raw_ticker)
-            print(f"[CRYPTO TICK DEBUG] doc_id={doc.get('_id')} raw_ticker={raw_ticker} normalized={crypto_underlying}", flush=True)
             if crypto_underlying:
                 underlyings.add(crypto_underlying)
         for underlying in underlyings:
             _u_ltp = build_momentum_ltp_map(underlying)
             _u_spot = get_spot_price(underlying)
-            print(f"[CRYPTO TICK DEBUG] underlying={underlying} ltp_map_size={len(_u_ltp)} spot={_u_spot}", flush=True)
             ltp_additions.update(_u_ltp)
             if _u_spot > 0:
                 spot_additions[underlying] = _u_spot
-    except Exception:
-        import traceback
-        print("[CRYPTO TICK DEBUG] EXCEPTION:", flush=True)
-        traceback.print_exc()
+    except Exception as exc:
+        log.debug('[_build_crypto_tick_additions] error: %s', exc)
     return ltp_additions, spot_additions
 
 

@@ -53,10 +53,10 @@ def _normalize_trade_date(value: str | None = None) -> str:
     return _now_iso()[:10]
 
 
-def _load_mode_records(db: MongoData, trade_date: str, activation_mode: str) -> list[dict[str, Any]]:
+def _load_mode_records(db: MongoData, trade_date: str, activation_mode: str, scope: str = '') -> list[dict[str, Any]]:
     from features.execution_socket import _load_running_trade_records, _resolve_trade_leg_configs
 
-    records = _load_running_trade_records(db, trade_date, activation_mode=activation_mode)
+    records = _load_running_trade_records(db, trade_date, activation_mode=activation_mode, scope=scope)
     result: list[dict[str, Any]] = []
     for item in records:
         trade_id = str(item.get('_id') or '')
@@ -86,11 +86,11 @@ def _load_mode_records(db: MongoData, trade_date: str, activation_mode: str) -> 
     return result
 
 
-def _has_fast_forward_quote_trades(db: MongoData, trade_date: str, activation_mode: str = 'fast-forward') -> bool:
+def _has_fast_forward_quote_trades(db: MongoData, trade_date: str, activation_mode: str = 'fast-forward', scope: str = '') -> bool:
     from features.execution_socket import _load_running_trade_records
     from features.fast_forward_event import should_use_fast_forward_quote
 
-    records = _load_running_trade_records(db, trade_date, activation_mode=activation_mode)
+    records = _load_running_trade_records(db, trade_date, activation_mode=activation_mode, scope=scope)
     for record in records:
         full_trade = db._db['algo_trades'].find_one({'_id': str(record.get('_id') or '')}) or record
         if should_use_fast_forward_quote(full_trade):
@@ -106,7 +106,13 @@ def _should_run_fast_forward_quote_cycle(now_ts: str, ticker_tick_count: int) ->
 
 
 class _LiveFastMonitorSupervisor:
-    def __init__(self) -> None:
+    def __init__(self, scope: str = 'nse') -> None:
+        # "nse" or "crypto" — see runtime_mode_registry.py's module docstring.
+        # Two independent instances of this class (one per scope) are what
+        # make NSE and crypto independently start/stop-able: same code, same
+        # bugs fixed once for both, only the data each instance loads/acts on
+        # differs (see _load_mode_records's scope-filtered query).
+        self.scope = scope
         self._running = False
         self._task: asyncio.Task | None = None
         self.trade_date = ''
@@ -125,18 +131,21 @@ class _LiveFastMonitorSupervisor:
         self.last_tick_at = ''
         self._quote_cycle_last_run_monotonic = {}
         self._running = True
-        runtime_mode_registry.enable()
+        runtime_mode_registry.enable(self.scope)
         self._task = asyncio.create_task(self._run())
         # Start DB change watcher so every insert/update/delete in the three
         # trading collections automatically emits to the owning user's socket.
-        try:
-            from features.db_change_watcher import db_change_watcher
-            db_change_watcher.start(trade_date=normalized_trade_date)
-        except Exception as _dw_exc:
-            log.warning('[LIVE+FF MONITOR] db_change_watcher start error: %s', _dw_exc)
+        # Stays NSE-owned for now — a single shared watcher, not scoped —
+        # since crypto's own monitor doesn't depend on it today.
+        if self.scope == 'nse':
+            try:
+                from features.db_change_watcher import db_change_watcher
+                db_change_watcher.start(trade_date=normalized_trade_date)
+            except Exception as _dw_exc:
+                log.warning('[LIVE+FF MONITOR] db_change_watcher start error: %s', _dw_exc)
         # print(
             # f'[LIVE+FF MONITOR] started '
-            # f'trade_date={self.trade_date}'
+            # f'scope={self.scope} trade_date={self.trade_date}'
         # )
 
     def stop(self) -> None:
@@ -145,18 +154,19 @@ class _LiveFastMonitorSupervisor:
         if self._task and not self._task.done():
             self._task.cancel()
         self._task = None
-        runtime_mode_registry.disable()
-        try:
-            from features.db_change_watcher import db_change_watcher
-            db_change_watcher.stop()
-        except Exception:
-            pass
+        runtime_mode_registry.disable(self.scope)
+        if self.scope == 'nse':
+            try:
+                from features.db_change_watcher import db_change_watcher
+                db_change_watcher.stop()
+            except Exception:
+                pass
         if was_running:
-            # print('[LIVE+FF MONITOR] stopped')
+            # print('[LIVE+FF MONITOR] stopped scope=%s' % self.scope)
 
             pass
     def get_status(self) -> dict[str, Any]:
-        snapshot = runtime_mode_registry.snapshot()
+        snapshot = runtime_mode_registry.snapshot(self.scope)
         return {
             'running': self._running,
             'trade_date': self.trade_date,
@@ -221,15 +231,17 @@ class _LiveFastMonitorSupervisor:
                             db,
                             self.trade_date,
                             activation_mode,
+                            scope=self.scope,
                         )
                     except Exception as exc:
                         log.warning(
-                            '[LIVE+FF MONITOR] _load_mode_records error mode=%s: %s',
-                            activation_mode, exc,
+                            '[LIVE+FF MONITOR] _load_mode_records error mode=%s scope=%s: %s',
+                            activation_mode, self.scope, exc,
                         )
                         records_by_mode[activation_mode] = []
                 try:
                     runtime_mode_registry.update(
+                        scope=self.scope,
                         records_by_mode=records_by_mode,
                         refreshed_at=now_ts,
                     )
@@ -286,7 +298,13 @@ class _LiveFastMonitorSupervisor:
                     except Exception as exc:
                         log.debug('[LIVE+FF MONITOR] debug print error: %s', exc)
                 try:
-                    live_records = records_by_mode.get('live') or []
+                    # This whole block is Kite/NSE-ticker-specific
+                    # (broker_live_tick needs ticker_manager.ltp_map, fill
+                    # polling/position sync are keyed to NSE broker order
+                    # flow) — crypto trades don't go through it. If crypto
+                    # ever needs its own "live" auto-cycle, that's new work,
+                    # not something this gate should silently paper over.
+                    live_records = records_by_mode.get('live') or [] if self.scope == 'nse' else []
                     if live_records:
                         from features.kite_event import broker_live_tick
                         from features.broker_gateway import broker_ticker_manager as ticker_manager  # type: ignore
@@ -360,7 +378,7 @@ class _LiveFastMonitorSupervisor:
                                 # f'trade_date={self.trade_date} now_ts={now_ts} '
                                 # f'records={len(ff_mode_records)}'
                             # )
-                        has_quote_trades = _has_fast_forward_quote_trades(db, self.trade_date, _ff_mode)
+                        has_quote_trades = _has_fast_forward_quote_trades(db, self.trade_date, _ff_mode, scope=self.scope)
                         if (
                             has_quote_trades
                             or _should_run_fast_forward_quote_cycle(now_ts, ticker_tick_count)
@@ -397,80 +415,83 @@ class _LiveFastMonitorSupervisor:
                 # Only send each user the tokens they have subscribed to
                 # (active strategy spot tokens + open leg tokens).
                 # This prevents broadcasting all 1000+ broker tokens to every client.
-                try:
-                    from features.live_monitor_socket import (
-                        _get_active_ticker_manager,
-                        _SPOT_TOKEN_BY_UNDERLYING,
-                        _build_message as _ltp_build_message,
-                    )
-                    from features.execution_socket import (
-                        _broadcast_user_channel_message,
-                        get_update_user_subscribed_tokens,
-                    )
-                    from features.broker_gateway import BROKER_VIX_TOKEN as _VIX_TOKEN_ID  # type: ignore
-
-                    _tm = _get_active_ticker_manager()
-                    _spot_token_set = set(_SPOT_TOKEN_BY_UNDERLYING.values())
-                    _spot_ltp_list = [
-                        {
-                            'token': _SPOT_TOKEN_BY_UNDERLYING.get(und, ''),
-                            'ltp': float(ltp),
-                            'underlying': und,
-                            'option_type': 'SPOT',
-                            'timestamp': now_ts,
-                        }
-                        for und, ltp in _tm.spot_map.items()
-                        if ltp and float(ltp) > 0
-                    ]
-                    _full_option_ltp_map = {
-                        tok: float(ltp)
-                        for tok, ltp in _tm.ltp_map.items()
-                        if tok not in _spot_token_set and ltp and float(ltp) > 0
-                    }
-                    _vix_ltp = float(_tm.ltp_map.get(str(_VIX_TOKEN_ID), 0) or 0)
-                    _vix_ltp_list = [{
-                        'token': 'NSE_00',
-                        'underlying': 'INDIA VIX',
-                        'option_type': 'SPOT',
-                        'ltp': _vix_ltp,
-                        'timestamp': now_ts,
-                    }] if _vix_ltp > 0 else []
-
-                    _user_token_map = get_update_user_subscribed_tokens()
-                    _spot_parts = '  '.join(
-                        f'{s["underlying"]}={s["ltp"]:.2f}' for s in _spot_ltp_list
-                    ) or 'no spot'
-                    for _uid, _user_tokens in _user_token_map.items():
-                        _user_option_ltp = [
-                            {'token': tok, 'ltp': ltp, 'timestamp': now_ts}
-                            for tok, ltp in _full_option_ltp_map.items()
-                            if tok in _user_tokens
-                        ]
-                        _user_payload = _ltp_build_message(
-                            'ltp_update',
-                            'Live LTP tick',
-                            {
-                                'trade_date': now_ts[:10],
-                                'listen_time': current_hhmm,
-                                'listen_timestamp': now_ts,
-                                'ltp': _spot_ltp_list + _user_option_ltp + _vix_ltp_list,
-                                'spot_map': dict(_tm.spot_map),
-                                'broker_status': _tm.status,
-                                'mode': 'fast-forward',
-                            },
+                # NSE/Kite-only — crypto's own LTP broadcast happens elsewhere
+                # (live_monitor_socket.py's _build_crypto_tick_additions).
+                if self.scope == 'nse':
+                    try:
+                        from features.live_monitor_socket import (
+                            _get_active_ticker_manager,
+                            _SPOT_TOKEN_BY_UNDERLYING,
+                            _build_message as _ltp_build_message,
                         )
-                        await _broadcast_user_channel_message(_uid, 'update', _user_payload)
-                        if SHOW_MONITOR_LOGS:
-                            # print(
-                                # f'[FF LTP EMIT]  {now_ts}'
-                                # f'  |  user: {_uid}'
-                                # f'  |  spot: {_spot_parts}'
-                                # f'  |  option tokens: {len(_user_option_ltp)}'
-                                # f'  |  vix: {_vix_ltp:.2f}' if _vix_ltp > 0 else ''
-                            # )
-                            pass
-                except Exception as _ltp_exc:
-                    log.debug('[FF LTP EMIT] error: %s', _ltp_exc)
+                        from features.execution_socket import (
+                            _broadcast_user_channel_message,
+                            get_update_user_subscribed_tokens,
+                        )
+                        from features.broker_gateway import BROKER_VIX_TOKEN as _VIX_TOKEN_ID  # type: ignore
+
+                        _tm = _get_active_ticker_manager()
+                        _spot_token_set = set(_SPOT_TOKEN_BY_UNDERLYING.values())
+                        _spot_ltp_list = [
+                            {
+                                'token': _SPOT_TOKEN_BY_UNDERLYING.get(und, ''),
+                                'ltp': float(ltp),
+                                'underlying': und,
+                                'option_type': 'SPOT',
+                                'timestamp': now_ts,
+                            }
+                            for und, ltp in _tm.spot_map.items()
+                            if ltp and float(ltp) > 0
+                        ]
+                        _full_option_ltp_map = {
+                            tok: float(ltp)
+                            for tok, ltp in _tm.ltp_map.items()
+                            if tok not in _spot_token_set and ltp and float(ltp) > 0
+                        }
+                        _vix_ltp = float(_tm.ltp_map.get(str(_VIX_TOKEN_ID), 0) or 0)
+                        _vix_ltp_list = [{
+                            'token': 'NSE_00',
+                            'underlying': 'INDIA VIX',
+                            'option_type': 'SPOT',
+                            'ltp': _vix_ltp,
+                            'timestamp': now_ts,
+                        }] if _vix_ltp > 0 else []
+
+                        _user_token_map = get_update_user_subscribed_tokens()
+                        _spot_parts = '  '.join(
+                            f'{s["underlying"]}={s["ltp"]:.2f}' for s in _spot_ltp_list
+                        ) or 'no spot'
+                        for _uid, _user_tokens in _user_token_map.items():
+                            _user_option_ltp = [
+                                {'token': tok, 'ltp': ltp, 'timestamp': now_ts}
+                                for tok, ltp in _full_option_ltp_map.items()
+                                if tok in _user_tokens
+                            ]
+                            _user_payload = _ltp_build_message(
+                                'ltp_update',
+                                'Live LTP tick',
+                                {
+                                    'trade_date': now_ts[:10],
+                                    'listen_time': current_hhmm,
+                                    'listen_timestamp': now_ts,
+                                    'ltp': _spot_ltp_list + _user_option_ltp + _vix_ltp_list,
+                                    'spot_map': dict(_tm.spot_map),
+                                    'broker_status': _tm.status,
+                                    'mode': 'fast-forward',
+                                },
+                            )
+                            await _broadcast_user_channel_message(_uid, 'update', _user_payload)
+                            if SHOW_MONITOR_LOGS:
+                                # print(
+                                    # f'[FF LTP EMIT]  {now_ts}'
+                                    # f'  |  user: {_uid}'
+                                    # f'  |  spot: {_spot_parts}'
+                                    # f'  |  option tokens: {len(_user_option_ltp)}'
+                                    # f'  |  vix: {_vix_ltp:.2f}' if _vix_ltp > 0 else ''
+                                # )
+                                pass
+                    except Exception as _ltp_exc:
+                        log.debug('[FF LTP EMIT] error: %s', _ltp_exc)
 
                 await asyncio.sleep(0.25)
         finally:
@@ -482,8 +503,13 @@ class _LiveFastMonitorSupervisor:
             except Exception:
                 pass
             if not self._running:
-                runtime_mode_registry.disable()
-            # print('[LIVE+FF MONITOR] exited')
+                runtime_mode_registry.disable(self.scope)
+            # print('[LIVE+FF MONITOR] exited scope=%s' % self.scope)
 
 
-live_fast_monitor_supervisor = _LiveFastMonitorSupervisor()
+live_fast_monitor_supervisor_nse = _LiveFastMonitorSupervisor(scope='nse')
+live_fast_monitor_supervisor_crypto = _LiveFastMonitorSupervisor(scope='crypto')
+# Backward-compat alias — algo.scanner/api.py and algo.simulator/api.py (separate
+# deployed app copies, out of scope for this NSE/crypto split) still import this
+# plain name and only ever deal with NSE, so it keeps pointing at the NSE instance.
+live_fast_monitor_supervisor = live_fast_monitor_supervisor_nse

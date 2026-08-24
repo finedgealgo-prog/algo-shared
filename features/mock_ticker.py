@@ -58,7 +58,7 @@ def _get_active_runtime_modes() -> list[str]:
         from features.runtime_mode_registry import runtime_mode_registry
         active_modes = [
             mode for mode in ("live", "fast-forward", "forward-test")
-            if runtime_mode_registry.has_active_mode(mode)
+            if runtime_mode_registry.has_active_mode(mode, "nse")
         ]
         if active_modes:
             return active_modes
@@ -503,7 +503,7 @@ class _MockTickerManager:
                                 continue
                             build_entry_spot_snapshots(_db, records, listen_time, now_ts)
                             entries_executed = _execute_backtest_entries(
-                                _db, records, listen_time, now_ts
+                                _db, records, listen_time, now_ts, activation_mode=activation_mode
                             )
                             if entries_executed:
                                 synced_ids: dict[str, dict] = {}

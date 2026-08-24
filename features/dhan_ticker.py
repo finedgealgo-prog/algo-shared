@@ -1310,6 +1310,7 @@ class _DhanTickerManager:
 
         try:
             live_tick_dispatcher.dispatch_tick(
+                scope="nse",
                 trade_date=trade_date,
                 now_ts=now_ts,
                 now_minute=now_minute,

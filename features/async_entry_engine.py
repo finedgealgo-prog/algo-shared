@@ -96,7 +96,7 @@ def async_fast_forward_enabled() -> bool:
 _loop: asyncio.AbstractEventLoop | None = None
 _loop_lock = threading.Lock()
 _batch_semaphore: asyncio.Semaphore | None = None
-_BATCH_CONCURRENCY = 90  # mirrors live_tick_dispatcher._MOMENTUM_BATCH_MAX_WORKERS
+_BATCH_CONCURRENCY = 60  # mirrors live_tick_dispatcher._FF_MOMENTUM_BATCH_MAX_WORKERS — this path is fast-forward-only
 
 
 def _get_loop() -> asyncio.AbstractEventLoop:

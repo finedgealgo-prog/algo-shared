@@ -149,32 +149,54 @@ def _persist_spot_ticks(db: MongoData, spot_ticks_received: list[tuple[str, floa
 # while still processing the whole batch in parallel instead of strictly one
 # trade after another. Each user's own broker credentials are resolved
 # per-trade (get_broker_for_trade), so this doesn't serialize on a single
-# shared broker session. Sized against MongoData's maxPoolSize (see
-# mongo_data.py) — keep comfortably under it since other request paths in
-# the same process share that same pool.
-_MOMENTUM_BATCH_MAX_WORKERS = 90
+# shared broker session. Combined size is sized against MongoData's
+# maxPoolSize (see mongo_data.py, 150) — keep comfortably under it since
+# other request paths in the same process share that same connection pool.
+#
+# Split into two pools, not one shared pool, so a burst of fast-forward (or
+# crypto, which rides fast-forward/forward-test) batch processing can never
+# make a live order wait behind it — live gets its own dedicated worker
+# budget that only live trades ever compete for. Tick INGESTION stays a
+# single shared broker connection either way (kite_ticker.py/dhan_ticker.py)
+# — only this downstream per-trade processing pool is split, so there's no
+# second broker subscription/session to hit a rate limit on.
+_LIVE_MOMENTUM_BATCH_MAX_WORKERS = 40
+_FF_MOMENTUM_BATCH_MAX_WORKERS = 60
 
-# Long-lived, lazily-created pool — reused across every tick instead of
-# `with ThreadPoolExecutor(...)` spinning up and tearing down 90 OS threads
+# Long-lived, lazily-created pools — reused across every tick instead of
+# `with ThreadPoolExecutor(...)` spinning up and tearing down worker threads
 # every single tick (live/fast-forward tick every ~250ms-1s, this pass runs
 # for ALL running trades on every one of them). Thread creation/teardown is
 # a real syscall cost; at continuous tick rates that churn adds up to
 # genuine CPU overhead for no benefit, since the same bounded worker count
 # is needed every time anyway.
-_momentum_batch_pool: ThreadPoolExecutor | None = None
+_live_momentum_batch_pool: ThreadPoolExecutor | None = None
+_ff_momentum_batch_pool: ThreadPoolExecutor | None = None
 _momentum_batch_pool_lock = Lock()
 
 
-def _get_momentum_batch_pool() -> ThreadPoolExecutor:
-    global _momentum_batch_pool
-    if _momentum_batch_pool is None:
+def _get_momentum_batch_pool(activation_mode: str) -> ThreadPoolExecutor:
+    """'live' gets its own dedicated pool; 'fast-forward'/'forward-test'
+    (NSE and crypto alike — crypto trades run under these two modes, never
+    'live') share the other. See the module-level comment above for why."""
+    global _live_momentum_batch_pool, _ff_momentum_batch_pool
+    if activation_mode == 'live':
+        if _live_momentum_batch_pool is None:
+            with _momentum_batch_pool_lock:
+                if _live_momentum_batch_pool is None:
+                    _live_momentum_batch_pool = ThreadPoolExecutor(
+                        max_workers=_LIVE_MOMENTUM_BATCH_MAX_WORKERS,
+                        thread_name_prefix="momentum_batch_live",
+                    )
+        return _live_momentum_batch_pool
+    if _ff_momentum_batch_pool is None:
         with _momentum_batch_pool_lock:
-            if _momentum_batch_pool is None:
-                _momentum_batch_pool = ThreadPoolExecutor(
-                    max_workers=_MOMENTUM_BATCH_MAX_WORKERS,
-                    thread_name_prefix="momentum_batch",
+            if _ff_momentum_batch_pool is None:
+                _ff_momentum_batch_pool = ThreadPoolExecutor(
+                    max_workers=_FF_MOMENTUM_BATCH_MAX_WORKERS,
+                    thread_name_prefix="momentum_batch_ff",
                 )
-    return _momentum_batch_pool
+    return _ff_momentum_batch_pool
 
 
 def _process_one_trade_momentum(
@@ -354,7 +376,7 @@ def _run_momentum_for_live_ff(
         )
         return
 
-    pool = _get_momentum_batch_pool()
+    pool = _get_momentum_batch_pool(activation_mode)
     futures = [
         pool.submit(
             _process_one_trade_momentum,
@@ -395,7 +417,7 @@ def _run_entries_for_mode(
     if activation_mode not in {"live", "fast-forward", "forward-test"}:
         build_entry_spot_snapshots(db, records, listen_time, now_ts)
     entries_executed = _execute_backtest_entries(
-        db, records, listen_time, now_ts,
+        db, records, listen_time, now_ts, activation_mode=activation_mode,
     )
     if not entries_executed:
         return
@@ -459,6 +481,7 @@ class _LiveTickDispatcher:
     def dispatch_tick(
         self,
         *,
+        scope: str,
         trade_date: str,
         now_ts: str,
         now_minute: str,
@@ -477,11 +500,16 @@ class _LiveTickDispatcher:
         )
         if task.spot_ticks_received:
             self._spot_queue.put(task.spot_ticks_received)
-        if runtime_mode_registry.has_active_mode("live"):
+        # Queues/workers stay shared across scopes (NSE + crypto ticks are
+        # already discriminated per-trade further downstream, e.g.
+        # _process_one_trade_momentum's is_crypto_underlying checks) — only
+        # this gate is scope-aware, so stopping NSE's monitor can never
+        # silently stop crypto ticks from being queued, and vice versa.
+        if runtime_mode_registry.has_active_mode("live", scope):
             self._live_queue.put(task)
-        if runtime_mode_registry.has_active_mode("fast-forward"):
+        if runtime_mode_registry.has_active_mode("fast-forward", scope):
             self._fast_forward_queue.put(task)
-        if runtime_mode_registry.has_active_mode("forward-test"):
+        if runtime_mode_registry.has_active_mode("forward-test", scope):
             self._forward_test_queue.put(task)
 
     def _spot_writer_loop(self) -> None:

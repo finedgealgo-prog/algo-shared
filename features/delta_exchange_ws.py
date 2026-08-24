@@ -48,6 +48,7 @@ class _DeltaTickerManager:
         self._thread: threading.Thread | None = None
         self._started = False
         self._connected = False
+        self._stop_requested = False
 
         # symbol -> latest raw ticker dict
         self._ticker_cache: dict[str, dict] = {}
@@ -84,12 +85,37 @@ class _DeltaTickerManager:
             if self._started:
                 return
             self._started = True
+            self._stop_requested = False
             self._thread = threading.Thread(target=self._run_forever, daemon=True, name="delta_ws")
             self._thread.start()
             log.info("[DeltaWS] connection thread started")
 
+    def stop(self) -> None:
+        """Close the connection and stop the reconnect loop — added for the
+        admin Monitors page's Crypto Live Monitor Stop button, which
+        previously had no way to fully disconnect this (start() was
+        idempotent-only, no stop path existed before)."""
+        with self._lock:
+            if not self._started:
+                return
+            self._started = False
+            self._stop_requested = True
+            ws_app = self._ws_app
+            thread = self._thread
+        if ws_app is not None:
+            try:
+                ws_app.close()
+            except Exception:
+                log.debug("[DeltaWS] error closing ws_app during stop", exc_info=True)
+        self._connected = False
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=5.0)
+        with self._lock:
+            self._thread = None
+        log.info("[DeltaWS] stopped")
+
     def _run_forever(self) -> None:
-        while True:
+        while not self._stop_requested:
             try:
                 self._ws_app = websocket.WebSocketApp(
                     WS_URL,
@@ -102,6 +128,8 @@ class _DeltaTickerManager:
             except Exception:
                 log.exception("[DeltaWS] run_forever error")
             self._connected = False
+            if self._stop_requested:
+                break
             time.sleep(_RECONNECT_DELAY_SECONDS)
 
     def _on_open(self, ws) -> None:
@@ -172,6 +200,7 @@ class _DeltaTickerManager:
             now_dt = datetime.now()
             now_ts = now_dt.strftime("%Y-%m-%dT%H:%M:%S")
             live_tick_dispatcher.dispatch_tick(
+                scope="crypto",
                 trade_date=now_ts[:10],
                 now_ts=now_ts,
                 now_minute=now_ts[:16],

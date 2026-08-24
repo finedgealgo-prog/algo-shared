@@ -131,11 +131,18 @@ class LiveEntryMonitor:
     4. After entry: subscribe entered-leg tokens to Kite for SL/TP monitoring.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, scope: str = 'nse') -> None:
+        # "nse" or "crypto" — see runtime_mode_registry.py's module docstring.
+        # Entry resolution here is Kite/NSE-index-and-strike specific, so the
+        # crypto-scoped instance's trade cache is expected to come back empty
+        # via the scope filter in _reload_cache — crypto trades never resolved
+        # meaningfully through this path anyway, this just stops it from
+        # trying and stops it from touching Kite token subscriptions at all.
+        self.scope = scope
         self._loop:    asyncio.AbstractEventLoop | None = None
         self._running: bool = False
         self._task:    asyncio.Task | None = None
-        self._executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix='live-entry')
+        self._executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix=f'live-entry-{scope}')
 
         # Persistent DB connection (opened in start())
         self._db = None
@@ -188,12 +195,15 @@ class LiveEntryMonitor:
         self._task = loop.create_task(
             self._monitor_loop(), name='live-entry-monitor'
         )
-        runtime_print('[LiveEntryMonitor] started — checking every second from current time')
+        runtime_print(f'[LiveEntryMonitor] started scope={self.scope} — checking every second from current time')
 
-        # Subscribe Kite index tokens immediately (for live spot price)
-        self._subscribe_index_tokens()
-        # Subscribe tokens for any already-entered open legs (restart recovery)
-        self._subscribe_existing_open_leg_tokens()
+        # Kite/NSE-only bootstrap — crypto has no index tokens or Kite-side
+        # open-leg tokens to subscribe.
+        if self.scope == 'nse':
+            # Subscribe Kite index tokens immediately (for live spot price)
+            self._subscribe_index_tokens()
+            # Subscribe tokens for any already-entered open legs (restart recovery)
+            self._subscribe_existing_open_leg_tokens()
 
     def stop(self) -> None:
         """
@@ -874,6 +884,8 @@ class LiveEntryMonitor:
         dates (e.g. imported / carry-forward) are still picked up.
         """
         try:
+            from features.execution_socket import _crypto_ticker_query_clause
+
             # Build query directly — supports both modes in one $in query.
             # trade_status:1 = active row, status = running strategy.
             query: dict = {
@@ -881,13 +893,17 @@ class LiveEntryMonitor:
                 'activation_mode': {'$in': ['live', 'fast-forward', 'forward-test']},
                 'status': RUNNING_STATUS,
             }
+            if self.scope == 'crypto':
+                query = {'$and': [query, _crypto_ticker_query_clause()]}
+            elif self.scope == 'nse':
+                query = {'$and': [query, {'$nor': [_crypto_ticker_query_clause()]}]}
             trades = list(self._db._db['algo_trades'].find(query))
             self._trades_cache    = trades
             self._cache_loaded_at = time.monotonic()
 
             runtime_print(
                 f'[LiveEntryMonitor]  cache loaded: {len(trades)} active trade(s) '
-                f'(live + fast-forward)  trade_date={trade_date}'
+                f'(live + fast-forward)  scope={self.scope}  trade_date={trade_date}'
             )
             for t in trades:
                 entry_raw = str(t.get('entry_time') or '')
@@ -907,28 +923,28 @@ class LiveEntryMonitor:
         return (_now_utc() + timedelta(hours=5, minutes=30)).strftime('%Y-%m-%d')
 
 
-# ─── Module-level singleton ────────────────────────────────────────────────────
+# ─── Module-level singletons, one per scope ────────────────────────────────────
 
-_monitor: LiveEntryMonitor | None = None
-
-
-def get_monitor() -> LiveEntryMonitor:
-    global _monitor
-    if _monitor is None:
-        _monitor = LiveEntryMonitor()
-    return _monitor
+_monitors: dict[str, LiveEntryMonitor] = {}
 
 
-def start(loop: asyncio.AbstractEventLoop) -> None:
-    get_monitor().start(loop)
+def get_monitor(scope: str = 'nse') -> LiveEntryMonitor:
+    if scope not in _monitors:
+        _monitors[scope] = LiveEntryMonitor(scope=scope)
+    return _monitors[scope]
 
 
-def stop() -> None:
-    if _monitor:
-        _monitor.stop()
+def start(loop: asyncio.AbstractEventLoop, scope: str = 'nse') -> None:
+    get_monitor(scope).start(loop)
+
+
+def stop(scope: str = 'nse') -> None:
+    if scope in _monitors:
+        _monitors[scope].stop()
 
 
 def attach_kite_listener() -> None:
-    """Call this after Kite credentials are updated to subscribe index tokens."""
-    if _monitor:
-        _monitor.attach_kite_listener()
+    """Call this after Kite credentials are updated to subscribe index tokens.
+    Kite is NSE-only, so this always targets the "nse" scope's instance."""
+    if 'nse' in _monitors:
+        _monitors['nse'].attach_kite_listener()

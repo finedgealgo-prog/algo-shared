@@ -177,7 +177,7 @@ class _TickerManager:
                     from features.runtime_mode_registry import runtime_mode_registry
                     active_modes = [
                         mode for mode in ("live", "fast-forward", "forward-test")
-                        if runtime_mode_registry.has_active_mode(mode)
+                        if runtime_mode_registry.has_active_mode(mode, "nse")
                     ]
                 except Exception:
                     active_modes = []
@@ -220,6 +220,7 @@ class _TickerManager:
                 try:
                     broker_ltp_map = build_broker_ltp_map(ticks)
                     live_tick_dispatcher.dispatch_tick(
+                        scope="nse",
                         trade_date=trade_date,
                         now_ts=now_ts,
                         now_minute=now_minute,

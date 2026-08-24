@@ -78,11 +78,15 @@ def _extract_exit_hhmm(raw: str) -> str:
 class LiveExitMonitor:
     """Asyncio-based exit-time safety net that runs every second."""
 
-    def __init__(self) -> None:
+    def __init__(self, scope: str = 'nse') -> None:
+        # "nse" or "crypto" — see runtime_mode_registry.py's module docstring.
+        # One instance per scope (get_monitor(scope)) so NSE's and crypto's
+        # exit-time checking start/stop independently, same class either way.
+        self.scope = scope
         self._loop:    asyncio.AbstractEventLoop | None = None
         self._running: bool = False
         self._task:    asyncio.Task | None = None
-        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='live-exit')
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix=f'live-exit-{scope}')
 
         # Persistent DB connection (opened in start())
         self._db = None
@@ -216,34 +220,39 @@ class LiveExitMonitor:
         set (nothing to check otherwise).
         """
         try:
+            from features.execution_socket import _crypto_ticker_query_clause
+
             query: dict = {
                 'trade_status': 1,
                 'activation_mode': {'$in': ['live', 'fast-forward', 'forward-test']},
                 'status': RUNNING_STATUS,
                 'exit_time': {'$nin': [None, '']},
             }
+            if self.scope == 'crypto':
+                query = {'$and': [query, _crypto_ticker_query_clause()]}
+            elif self.scope == 'nse':
+                query = {'$and': [query, {'$nor': [_crypto_ticker_query_clause()]}]}
             self._trades_cache    = list(self._db._db['algo_trades'].find(query))
             self._cache_loaded_at = time.monotonic()
         except Exception as exc:
-            log.exception('[LiveExitMonitor] _reload_cache error: %s', exc)
+            log.exception('[LiveExitMonitor] _reload_cache error scope=%s: %s', self.scope, exc)
 
 
-# ─── Module-level singleton ────────────────────────────────────────────────────
+# ─── Module-level singletons, one per scope ────────────────────────────────────
 
-_monitor: LiveExitMonitor | None = None
-
-
-def get_monitor() -> LiveExitMonitor:
-    global _monitor
-    if _monitor is None:
-        _monitor = LiveExitMonitor()
-    return _monitor
+_monitors: dict[str, LiveExitMonitor] = {}
 
 
-def start(loop: asyncio.AbstractEventLoop) -> None:
-    get_monitor().start(loop)
+def get_monitor(scope: str = 'nse') -> LiveExitMonitor:
+    if scope not in _monitors:
+        _monitors[scope] = LiveExitMonitor(scope=scope)
+    return _monitors[scope]
 
 
-def stop() -> None:
-    if _monitor:
-        _monitor.stop()
+def start(loop: asyncio.AbstractEventLoop, scope: str = 'nse') -> None:
+    get_monitor(scope).start(loop)
+
+
+def stop(scope: str = 'nse') -> None:
+    if scope in _monitors:
+        _monitors[scope].stop()
