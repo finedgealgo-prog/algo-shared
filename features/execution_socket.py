@@ -1403,6 +1403,10 @@ def _dispatch_live_exit_order_sync(
                 '[LIVE EXIT ORDER] placement failed trade=%s leg=%s reason=%s error=%s',
                 trade_id, leg_id, exit_reason, (exit_order or {}).get('error') or 'live_order_failed',
             )
+            _handle_leg_exit_failure(
+                db, trade, leg, leg_cfg, exit_reason, datetime.now().strftime('%Y-%m-%dT%H:%M:%S'),
+                symbol=symbol, qty=quantity, exit_price=exit_price,
+            )
     except Exception as exc:
         log.error(
             '[LIVE EXIT ORDER] error trade=%s leg=%s: %s',
@@ -1418,6 +1422,98 @@ def _dispatch_live_exit_order_sync(
             f'Exit order error trade={trade.get("_id")} leg={leg_id}: {exc}',
             {'trade_id': str(trade.get('_id') or ''), 'leg_id': leg_id},
         )
+        try:
+            _handle_leg_exit_failure(
+                db, trade, leg, leg_cfg, exit_reason, datetime.now().strftime('%Y-%m-%dT%H:%M:%S'),
+                symbol=symbol, qty=quantity, exit_price=exit_price,
+            )
+        except Exception as _esc_exc:
+            log.error('[LIVE EXIT ORDER] escalation error trade=%s leg=%s: %s', trade_id, leg_id, _esc_exc)
+
+
+def _handle_leg_exit_failure(
+    db: MongoData,
+    trade: dict,
+    leg: dict,
+    leg_cfg: dict,
+    exit_reason: str,
+    now_ts: str,
+    *,
+    symbol: str = '',
+    qty: int = 0,
+    exit_price: float = 0.0,
+) -> None:
+    """
+    A leg's SL/TP exit genuinely failed to close — NOT the routine "another
+    concurrent pass already closed it" case (callers must filter that out
+    before calling this; see the fast-forward tick and _sync_live_exit_fill
+    callers). Real money is on the line: a re-entry could otherwise stack on
+    top of a leg that never actually exited. First failure → notify + retry
+    once immediately (live: re-place as an aggressive MARKET order; other
+    modes: retry the local close). Second failure → notify CRITICAL and
+    square off the ENTIRE strategy via _square_off_trade_like_manual(),
+    which already marks the strategy StrategyStatus.SquaredOff once every
+    leg is confirmed closed.
+    """
+    trade_id = str(trade.get('_id') or '')
+    leg_id = str(leg.get('id') or leg.get('leg_id') or '')
+    activation_mode = str(trade.get('activation_mode') or '').strip()
+    if not trade_id or not leg_id:
+        return
+
+    db._db['algo_trade_positions_history'].update_one(
+        {'trade_id': trade_id, 'leg_id': leg_id},
+        {'$inc': {'exit_retry_count': 1}},
+    )
+    _hist = db._db['algo_trade_positions_history'].find_one(
+        {'trade_id': trade_id, 'leg_id': leg_id}, {'exit_retry_count': 1},
+    ) or {}
+    attempt = _safe_int(_hist.get('exit_retry_count'), 1) or 1
+
+    from features.telegram_notifier import notify_user
+
+    if attempt <= 1:
+        notify_user(
+            'leg_exit_retry',
+            f'Leg {leg_id} failed to exit ({exit_reason}) on attempt 1 — retrying now. '
+            f'trade={trade_id} mode={activation_mode}',
+            {'trade_id': trade_id, 'leg_id': leg_id, 'exit_reason': exit_reason, 'attempt': attempt},
+        )
+        if activation_mode == 'live':
+            try:
+                from features.live_order_manager import place_live_exit_order
+                place_live_exit_order(
+                    db, trade, leg, leg_cfg, symbol, qty, exit_price, exit_reason,
+                    force_order_type='MARKET',
+                )
+            except Exception as exc:
+                log.error('[LEG EXIT RETRY] live retry error trade=%s leg=%s: %s', trade_id, leg_id, exc)
+        else:
+            try:
+                close_leg_in_db(
+                    db, trade_id, 0, exit_price, exit_reason, now_ts,
+                    leg_id=leg_id, activation_mode=activation_mode,
+                )
+            except Exception as exc:
+                log.error('[LEG EXIT RETRY] retry error trade=%s leg=%s: %s', trade_id, leg_id, exc)
+        return
+
+    # Retry already failed too — stop trying leg-by-leg and square off the
+    # whole strategy rather than risk leaving a real position unmanaged.
+    notify_user(
+        'leg_exit_failed_squaring_off',
+        f'CRITICAL: could not confirm exit for leg {leg_id} ({exit_reason}) after {attempt} attempts — '
+        f'squaring off the ENTIRE strategy trade={trade_id} mode={activation_mode} to stop uncontrolled '
+        f'real-money exposure.',
+        {'trade_id': trade_id, 'leg_id': leg_id, 'exit_reason': exit_reason, 'attempt': attempt},
+    )
+    try:
+        squared = _square_off_trade_like_manual(
+            db, trade, exit_timestamp=now_ts, activation_mode=activation_mode,
+        )
+        log.warning('[LEG EXIT ESCALATION] trade=%s leg=%s squared_off=%s', trade_id, leg_id, squared)
+    except Exception as exc:
+        log.error('[LEG EXIT ESCALATION] squareoff error trade=%s leg=%s: %s', trade_id, leg_id, exc)
 
 
 def _is_valid_trade_date(value: Any) -> bool:
@@ -1614,8 +1710,17 @@ def close_leg_in_db(db: MongoData, trade_id: str, leg_index: int,
                     exit_price: float, exit_reason: str, now_ts: str,
                     leg_id: str = '', activation_mode: str = '',
                     exit_iv: float | None = None,
-                    exit_vix: float | None = None) -> None:
-    """Mark a leg as closed in algo_trades and update position history exit_trade."""
+                    exit_vix: float | None = None) -> bool:
+    """
+    Mark a leg as closed in algo_trades and update position history exit_trade.
+
+    Returns True only if this call actually transitioned the leg from open to
+    closed (see _update_position_history_exit). Callers that follow up with
+    reentry/notification logic MUST check this return value and skip that
+    follow-up when False — otherwise a leg processed by two concurrent tick
+    sources (fast-forward's websocket loop + step API, see comment above
+    _pending_entry_queue_locks) fires reentry twice for one SL/TP hit.
+    """
     from features.app_logger import log_db_write, log_db_error
     exit_trade_payload = {
         'trigger_timestamp': now_ts,
@@ -1660,9 +1765,10 @@ def close_leg_in_db(db: MongoData, trade_id: str, leg_index: int,
         log_db_error('algo_trades', 'close_leg', exc, trade_id, {
             'leg_id': leg_id or leg_index, 'exit_reason': exit_reason,
         })
+    won_race = True
     if leg_id:
-        _update_position_history_exit(db, trade_id, leg_id, exit_price, exit_reason, now_ts, exit_iv=exit_iv, exit_vix=exit_vix)
-    if leg_id:
+        won_race = _update_position_history_exit(db, trade_id, leg_id, exit_price, exit_reason, now_ts, exit_iv=exit_iv, exit_vix=exit_vix)
+    if leg_id and won_race:
         _hist = db._db['algo_trade_positions_history'].find_one(
             {'trade_id': trade_id, 'leg_id': leg_id, 'exit_trade': None},
             {'symbol': 1, 'quantity': 1, 'lot_size': 1, 'position': 1},
@@ -1690,6 +1796,7 @@ def close_leg_in_db(db: MongoData, trade_id: str, leg_index: int,
             exit_reason,
         )
     mark_execute_order_dirty_from_trade_id(db, trade_id)
+    return won_race
 
 
 def update_leg_sl_in_db(db: MongoData, trade_id: str, leg_index: int,
@@ -2685,8 +2792,17 @@ def _update_position_history_exit(
     now_ts: str,
     exit_iv: float | None = None,
     exit_vix: float | None = None,
-) -> None:
-    """Update exit_trade in algo_trade_positions_history when a leg is closed."""
+) -> bool:
+    """
+    Update exit_trade in algo_trade_positions_history when a leg is closed.
+
+    Returns True only if THIS call actually transitioned the leg from open
+    (exit_trade: None) to closed — i.e. it won the race. Fast-forward/live
+    trades are driven by more than one tick source (see comment above
+    _pending_entry_queue_locks), so the same SL/TP hit can be processed
+    concurrently; the update filter below is the atomic guard that lets the
+    caller tell the winner from the loser and avoid double-firing reentry.
+    """
     exit_trade_payload = {
         'trigger_timestamp': now_ts,
         'trigger_price': exit_price,
@@ -2723,26 +2839,24 @@ def _update_position_history_exit(
         # print(f'[HIST_UPDATE][EXIT] set_data={_exit_set}')
         result = db._db['algo_trade_positions_history'].update_one(_q, {'$set': _exit_set})
         # print(f'[HIST_UPDATE][EXIT] modified_count={result.modified_count} matched_count={result.matched_count}')
-        if result.modified_count > 0:
-            # print(
-                # f"[POSITION EXIT] trade={trade_id} "
-                # f"leg={leg_id} "
-                # f"exit={now_ts} "
-                # f"price={exit_price} "
-                # f"reason={exit_reason}"
-            # )
-            pass
-        else:
-            # Check what's in history for this trade — helps diagnose mismatch
+        won_race = result.modified_count > 0
+        if not won_race:
+            # Either already closed by a concurrent tick source (race lost —
+            # not an error) or the leg genuinely isn't in history yet.
             _all = list(db._db['algo_trade_positions_history'].find(
                 {'trade_id': trade_id},
                 {'leg_id': 1, 'id': 1, 'exit_trade': 1, '_id': 0}
             ))
-            # print(f'[POS_EXIT_DEBUG] NO_MATCH trade={trade_id} leg={leg_id} all_history={_all}')
+            log.info(
+                'close_leg_in_db: exit already applied (race lost or leg missing) trade=%s leg=%s history=%s',
+                trade_id, leg_id, _all,
+            )
+        mark_execute_order_dirty_from_trade_id(db, trade_id)
+        return won_race
     except Exception as exc:
         log.error('_update_position_history_exit error trade=%s leg=%s: %s', trade_id, leg_id, exc)
-        # print(f'[POS_EXIT_DEBUG] EXCEPTION trade={trade_id} leg={leg_id}: {exc}')
-    mark_execute_order_dirty_from_trade_id(db, trade_id)
+        mark_execute_order_dirty_from_trade_id(db, trade_id)
+        return False
 
 
 def _resolve_chain_market_price(chain_doc: dict | None) -> float:
@@ -10452,7 +10566,17 @@ def _process_backtest_trade_tick(
             # sl_price is a spot level for underlying-based SL — not a valid
             # option limit price, so always exit at the option's current_price.
             _sl_exit_price = current_price if (is_underlying_config(sl_config) or _is_market_order(leg_cfg, 'exit')) else sl_price
-            close_leg_in_db(db, trade_id, leg_index, _sl_exit_price, 'stoploss', now_ts, leg_id=leg_id, activation_mode=activation_mode, exit_iv=_bt_sl_tp_iv, exit_vix=_bt_sl_tp_vix)
+            if not close_leg_in_db(db, trade_id, leg_index, _sl_exit_price, 'stoploss', now_ts, leg_id=leg_id, activation_mode=activation_mode, exit_iv=_bt_sl_tp_iv, exit_vix=_bt_sl_tp_vix):
+                _sl_hist_check = db._db['algo_trade_positions_history'].find_one(
+                    {'trade_id': trade_id, 'leg_id': leg_id}, {'exit_trade': 1},
+                ) or {}
+                if _sl_hist_check.get('exit_trade') is None:
+                    # Genuinely still open — not the routine "another tick source
+                    # (fast-forward's websocket loop vs step API) already closed
+                    # this leg" race-win. Retry/escalate instead of silently
+                    # leaving it open with no reentry ever queued.
+                    _handle_leg_exit_failure(db, trade, leg, leg_cfg, 'stoploss', now_ts, exit_price=_sl_exit_price)
+                continue
             actions_taken.append(f'{trade_id}/{leg_id}: SL hit @ {_sl_exit_price}')
             record_sl_hit(db._db, trade, leg, now_ts, _sl_exit_price, sl_price or 0.0)
             trigger_leg_feature(db._db, trade_id, leg_id, 'sl', current_price, now_ts)
@@ -10505,7 +10629,14 @@ def _process_backtest_trade_tick(
             # tp_price is a spot level for underlying-based TP — not a valid
             # option limit price, so always exit at the option's current_price.
             _tp_exit_price = current_price if (is_underlying_config(tp_config) or _is_market_order(leg_cfg, 'exit')) else tp_price
-            close_leg_in_db(db, trade_id, leg_index, _tp_exit_price, 'target', now_ts, leg_id=leg_id, activation_mode=activation_mode, exit_iv=_bt_sl_tp_iv, exit_vix=_bt_sl_tp_vix)
+            if not close_leg_in_db(db, trade_id, leg_index, _tp_exit_price, 'target', now_ts, leg_id=leg_id, activation_mode=activation_mode, exit_iv=_bt_sl_tp_iv, exit_vix=_bt_sl_tp_vix):
+                _tp_hist_check = db._db['algo_trade_positions_history'].find_one(
+                    {'trade_id': trade_id, 'leg_id': leg_id}, {'exit_trade': 1},
+                ) or {}
+                if _tp_hist_check.get('exit_trade') is None:
+                    # Genuinely still open — not the routine race-win. Retry/escalate.
+                    _handle_leg_exit_failure(db, trade, leg, leg_cfg, 'target', now_ts, exit_price=_tp_exit_price)
+                continue
             actions_taken.append(f'{trade_id}/{leg_id}: TP hit @ {_tp_exit_price}')
             record_target_hit(db._db, trade, leg, now_ts, _tp_exit_price, tp_price or 0.0)
             trigger_leg_feature(db._db, trade_id, leg_id, 'target', _tp_exit_price, now_ts)
@@ -12163,47 +12294,25 @@ def _live_minute_tick(db: MongoData, trade_date: str) -> dict:
                         continue
                 except Exception:
                     pass
-                close_leg_in_db(db, trade_id, leg_index, _sl_exit_price, 'stoploss', now_ts, leg_id=leg_id, activation_mode='live', exit_iv=_live_exit_iv, exit_vix=_live_exit_vix)
+                if not close_leg_in_db(db, trade_id, leg_index, _sl_exit_price, 'stoploss', now_ts, leg_id=leg_id, activation_mode='live', exit_iv=_live_exit_iv, exit_vix=_live_exit_vix):
+                    # Another concurrent pass already closed this leg for this
+                    # SL hit — skip reentry to avoid firing it twice.
+                    continue
                 actions_taken.append(f'{trade_id}/{leg_id}: SL hit @ {_sl_exit_price} (ltp={current_price})')
                 record_sl_hit(db._db, trade, leg, now_ts, _sl_exit_price, sl_price or 0.0)
                 # Feature status: mark sl=triggered, disable target+trailSL
                 trigger_leg_feature(db._db, trade_id, leg_id, 'sl', _sl_exit_price, now_ts)
                 disable_leg_features(db._db, trade_id, leg_id, except_feature='sl', reason='sl_triggered', timestamp=now_ts)
-                reentry_cfg = get_reentry_sl_config(leg_cfg)
-                if reentry_cfg:
-                    leg_cfg_with_id = dict(leg_cfg)
-                    leg_cfg_with_id['id'] = leg_id
-                    result = _handle_reentry(db, trade, leg_cfg_with_id, reentry_cfg, leg_id, now_ts, exit_reason='sl')
-                    if result:
-                        actions_taken.append(f'{trade_id}/{leg_id}: {result}')
-                        re_type = str(reentry_cfg.get('Type') or '')
-                        re_kind = ('lazy' if 'NextLeg' in re_type else
-                                   'immediate' if 'Immediate' in re_type else
-                                   'at_cost' if 'AtCost' in re_type else 'like_original')
-                        # NextLegRef only applies to the lazy kind — the other
-                        # three reentry kinds build their id as
-                        # f'{orig_id}_re_{now_ts...}' inside _handle_reentry;
-                        # reconstruct the same id here for the audit trail.
-                        new_leg_id = (
-                            str((reentry_cfg.get('Value') or {}).get('NextLegRef') or '') if re_kind == 'lazy'
-                            else f'{leg_id}_re_{now_ts.replace(":", "").replace("T", "")}'
-                        )
-                        record_reentry_queued(db._db, trade, now_ts, leg_id, re_kind, new_leg_id, re_type, reason='sl')
-                        if 'AtCost' in re_type:
-                            try:
-                                from features.notification_manager import upsert_recost_feature_status
-                                _cost_price = _safe_float((leg.get('entry_trade') or {}).get('price'))
-                                _reentry_id = f'{leg_id}_re_{now_ts.replace(":", "").replace("T", "")}'
-                                upsert_recost_feature_status(
-                                    db._db, trade, leg, now_ts,
-                                    cost_price=_cost_price,
-                                    exit_price=current_price,
-                                    status='pending',
-                                    recost_leg_id=_reentry_id,
-                                )
-                            except Exception as _rce:
-                                log.warning('recost feature status armed error leg=%s: %s', leg_id, _rce)
-                continue  # leg is now closed
+                # Reentry/lazy-leg activation is deliberately NOT triggered here.
+                # close_leg_in_db() above only marks the leg closed locally and
+                # fires the broker exit order asynchronously — the broker fill
+                # isn't confirmed yet. Firing _handle_reentry() at this point
+                # would enter a new leg before we know the old one actually
+                # exited. trigger_live_exit_followups() (called from
+                # _sync_live_exit_fill() once poll_pending_order_fills()/the
+                # broker postback confirms the fill) is the sole place live
+                # reentry fires — see its docstring.
+                continue  # leg is now closed locally; reentry waits for confirmed fill
 
             # ── TP hit ────────────────────────────────────────────────────
             if tp_compare_price and is_tp_hit(tp_compare_price, tp_price, tp_direction):
@@ -12218,47 +12327,18 @@ def _live_minute_tick(db: MongoData, trade_date: str) -> dict:
                         continue
                 except Exception:
                     pass
-                close_leg_in_db(db, trade_id, leg_index, _tp_exit_price, 'target', now_ts, leg_id=leg_id, activation_mode='live', exit_iv=_live_exit_iv, exit_vix=_live_exit_vix)
+                if not close_leg_in_db(db, trade_id, leg_index, _tp_exit_price, 'target', now_ts, leg_id=leg_id, activation_mode='live', exit_iv=_live_exit_iv, exit_vix=_live_exit_vix):
+                    # Another concurrent pass already closed this leg for this
+                    # TP hit — skip reentry to avoid firing it twice.
+                    continue
                 actions_taken.append(f'{trade_id}/{leg_id}: TP hit @ {_tp_exit_price} (ltp={current_price})')
                 record_target_hit(db._db, trade, leg, now_ts, _tp_exit_price, tp_price or 0.0)
                 # Feature status: mark target=triggered, disable sl+trailSL
                 trigger_leg_feature(db._db, trade_id, leg_id, 'target', _tp_exit_price, now_ts)
                 disable_leg_features(db._db, trade_id, leg_id, except_feature='target', reason='target_triggered', timestamp=now_ts)
-                reentry_cfg = get_reentry_tp_config(leg_cfg)
-                if reentry_cfg:
-                    leg_cfg_with_id = dict(leg_cfg)
-                    leg_cfg_with_id['id'] = leg_id
-                    result = _handle_reentry(db, trade, leg_cfg_with_id, reentry_cfg, leg_id, now_ts, exit_reason='target')
-                    if result:
-                        actions_taken.append(f'{trade_id}/{leg_id}: {result}')
-                        re_type = str(reentry_cfg.get('Type') or '')
-                        re_kind = ('lazy' if 'NextLeg' in re_type else
-                                   'immediate' if 'Immediate' in re_type else
-                                   'at_cost' if 'AtCost' in re_type else 'like_original')
-                        # NextLegRef only applies to the lazy kind — the other
-                        # three reentry kinds build their id as
-                        # f'{orig_id}_re_{now_ts...}' inside _handle_reentry;
-                        # reconstruct the same id here for the audit trail.
-                        new_leg_id = (
-                            str((reentry_cfg.get('Value') or {}).get('NextLegRef') or '') if re_kind == 'lazy'
-                            else f'{leg_id}_re_{now_ts.replace(":", "").replace("T", "")}'
-                        )
-                        record_reentry_queued(db._db, trade, now_ts, leg_id, re_kind, new_leg_id, re_type, reason='target')
-                        if 'AtCost' in re_type:
-                            try:
-                                from features.notification_manager import upsert_recost_feature_status
-                                _cost_price = _safe_float((leg.get('entry_trade') or {}).get('price'))
-                                _reentry_id = f'{leg_id}_re_{now_ts.replace(":", "").replace("T", "")}'
-                                upsert_recost_feature_status(
-                                    db._db, trade, leg, now_ts,
-                                    cost_price=_cost_price,
-                                    exit_price=current_price,
-                                    status='pending',
-                                    recost_leg_id=_reentry_id,
-                                )
-                            except Exception as _rce:
-                                log.warning('recost feature status armed error leg=%s: %s', leg_id, _rce)
-                continue  # leg is now closed
+                # Reentry/lazy-leg activation deliberately deferred to confirmed
+                # fill — see the matching comment in the SL-hit block above.
+                continue  # leg is now closed locally; reentry waits for confirmed fill
 
             # ── Trail SL moved — rotate feature records + modify broker order ──
             if sl_price and sl_price != stored_sl:

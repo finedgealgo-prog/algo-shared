@@ -2979,6 +2979,29 @@ def poll_pending_order_fills(db) -> int:
                     kite_order.get('status_message') or kite_order.get('status_message_raw') or ''
                 ).lower()
                 _update_broker_order_status(db, order_id, status, rejection_reason=status_msg)
+                # Broker rejected/cancelled the exit order and no fill ever came —
+                # the leg is still genuinely open at the broker. Retry once, then
+                # escalate to a full strategy squareoff (see _handle_leg_exit_failure).
+                try:
+                    _exit_reason = str(exit_doc.get('exit_reason') or 'target').strip() or 'target'
+                    _c_trade, _c_leg, _c_leg_cfg, _c_hist = _load_trade_and_leg_context(db, trade_id, leg_id)
+                    if _c_trade and _c_leg:
+                        from features.execution_socket import _handle_leg_exit_failure
+                        _c_symbol = str(_c_hist.get('symbol') or _c_leg.get('symbol') or '').strip()
+                        _c_qty = int(_c_hist.get('quantity') or 1) * max(1, int(_c_hist.get('lot_size') or 1))
+                        _c_exit_price = _safe_float(
+                            exit_doc.get('exit_price') or exit_doc.get('price') or kite_order.get('price')
+                        )
+                        _handle_leg_exit_failure(
+                            db, _c_trade, _c_leg, _c_leg_cfg, _exit_reason,
+                            datetime.now().strftime('%Y-%m-%dT%H:%M:%S'),
+                            symbol=_c_symbol, qty=_c_qty, exit_price=_c_exit_price,
+                        )
+                except Exception as _esc_exc:
+                    log.error(
+                        '[ORDER POLL] exit failure escalation error trade=%s leg=%s: %s',
+                        trade_id, leg_id, _esc_exc,
+                    )
 
     except Exception as exc:
         log.error('[ORDER POLL ERROR] %s', exc, exc_info=True)
