@@ -276,10 +276,21 @@ def fetch_full_chain(
     spot_price: float,
     leg_id: str = '',
     strike_window: int = 0,
+    compute_greeks: bool = True,
 ) -> dict[str, list[dict]]:
     """
     Fetch strikes for the expiry from Kite/Dhan (both CE and PE). Computes
     Black-Scholes IV + Greeks for each row. Returns {'CE': [rows], 'PE': [rows]}.
+
+    compute_greeks: True (default) = unchanged behavior for every existing
+    caller (trade execution via select_strike_live, IV scanning, etc. —
+    these need real iv/delta/gamma/theta/vega, never pass False). False =
+    skip the Black-Scholes IV bisection + Greeks solve entirely, every row
+    gets iv/delta/gamma/theta/vega = 0 — for the UI-only broadcast path
+    (live_greeks_chain_socket.py, 2026-08-26) where the frontend now computes
+    its own Greeks and the backend recompute for every strike every 2s was
+    pure wasted CPU. Part of the cache key so a False-computed (zeroed)
+    result can never be served to a True caller, or vice versa.
 
     strike_window: 0 (default) = every strike, unchanged behavior for every
     existing caller (trade execution, IV scanning, etc. — these need the real
@@ -298,7 +309,7 @@ def fetch_full_chain(
     is part of the cache key — a windowed result must never satisfy a caller
     that asked for (or previously got) the full chain, and vice versa.
     """
-    _cache_key = (underlying, expiry, strike_window)
+    _cache_key = (underlying, expiry, strike_window, compute_greeks)
     _fc_t0 = time.perf_counter()
 
     # Fast path: valid cache hit (no lock needed for read)
@@ -344,14 +355,14 @@ def fetch_full_chain(
 
         if _broker == 'dhan':
             try:
-                return _fetch_full_chain_from_dhan(db, underlying, expiry, spot_price, leg_id, strike_window)
+                return _fetch_full_chain_from_dhan(db, underlying, expiry, spot_price, leg_id, strike_window, compute_greeks)
             except Exception as exc:
                 log.warning('[DHAN CHAIN] leg=%s chain fetch error underlying=%s expiry=%s: %s',
                             leg_id, underlying, expiry, exc)
                 return {'CE': [], 'PE': []}
 
         return _fetch_full_chain_from_kite(
-            db, underlying, expiry, spot_price, leg_id, strike_window,
+            db, underlying, expiry, spot_price, leg_id, strike_window, compute_greeks,
         )
     finally:
         # print(f'[CHAIN-TIMING] {underlying}|{expiry} fetch_full_chain TOTAL (broker={_broker}): '
@@ -368,6 +379,7 @@ def _fetch_full_chain_from_dhan(
     spot_price: float,
     leg_id: str,
     strike_window: int = 0,
+    compute_greeks: bool = True,
 ) -> dict[str, list[dict]]:
     """
     Fetch option chain for Dhan broker.
@@ -381,8 +393,10 @@ def _fetch_full_chain_from_dhan(
     the N strikes nearest spot on each side BEFORE the REST quote+depth fetch
     below, so a cold/wide expiry only pays Dhan's rate gate for the strikes a
     chain view is actually about to show.
+
+    compute_greeks: see fetch_full_chain's docstring.
     """
-    _cache_key = (underlying, expiry, strike_window)
+    _cache_key = (underlying, expiry, strike_window, compute_greeks)
     # [CHAIN-TIMING] sub-step breakdown for the Dhan path — this is the part that
     # actually pays Mongo queries + Dhan's shared REST rate gate. Diagnostic-only.
     _dt0 = time.perf_counter()
@@ -575,7 +589,7 @@ def _fetch_full_chain_from_dhan(
         base = baseline.get(_baseline_key(stk, opt)) or {}
         ltp = _safe_float(bq.get('ltp'))
         oi = int(bq.get('oi') or 0)
-        if ltp > 0 and spot_price > 0:
+        if compute_greeks and ltp > 0 and spot_price > 0:
             iv = _calc_iv(ltp, spot_price, stk, T, r, opt, q_yield)
             greeks = _calc_greeks(spot_price, stk, T, r, iv, opt, q_yield)
         else:
@@ -632,8 +646,9 @@ def _fetch_full_chain_from_kite(
     spot_price: float,
     leg_id: str,
     strike_window: int = 0,
+    compute_greeks: bool = True,
 ) -> dict[str, list[dict]]:
-    _cache_key = (underlying, expiry, strike_window)
+    _cache_key = (underlying, expiry, strike_window, compute_greeks)
     (
         _calc_iv,
         _calc_greeks,
@@ -778,7 +793,7 @@ def _fetch_full_chain_from_kite(
         opt = str(row.get('opt') or '')
         stk = _safe_float(row.get('strike'))
         ltp = _safe_float(row.get('ltp'))
-        if pricing_spot > 0 and ltp > 0:
+        if compute_greeks and pricing_spot > 0 and ltp > 0:
             iv = _calc_iv(ltp, pricing_spot, stk, T, r, opt, q_yield)
             greeks = _calc_greeks(pricing_spot, stk, T, r, iv, opt, q_yield)
         else:
