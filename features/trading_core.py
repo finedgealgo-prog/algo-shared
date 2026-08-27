@@ -3945,6 +3945,26 @@ def process_broker_tick(
     chain_col = ctx.db._db[COL_OPTION_CHAIN]
 
     for trade in running_trades:
+        trade_id = str(trade.get('_id') or '')
+
+        # Per-trade "Trade monitoring" cadence gate (on LTP / Mid Candle / on
+        # Candle Close, set via the Edit Execution modal's execution_config_base.
+        # MonitoringMode). Missing/legacy trades default to today's real
+        # per-mode behaviour: 1s cadence ("ltp") for live/fast-forward, the
+        # existing 30s heartbeat ("mid_candle") for forward-test.
+        #
+        # Checked BEFORE the history-enrichment DB call below (not after) —
+        # execution_config_base/_id are already present on `trade` straight
+        # from the algo_trades query, so a throttled-down trade (e.g.
+        # "mid_candle") can skip the Mongo round trip entirely on ticks it
+        # isn't due to be evaluated on, instead of paying for it every single
+        # tick and then discarding the result via `continue`.
+        from features.monitoring_throttle import should_evaluate as _should_evaluate_trade
+        _monitoring_default = 'mid_candle' if ctx.activation_mode == 'forward-test' else 'ltp'
+        _monitoring_mode = (trade.get('execution_config_base') or {}).get('MonitoringMode')
+        if not _should_evaluate_trade(trade_id, _monitoring_mode, default_mode=_monitoring_default):
+            continue
+
         try:
             from features.execution_socket import (
                 _populate_legs_from_history,
@@ -3954,20 +3974,7 @@ def process_broker_tick(
             if enriched_rows:
                 trade = enriched_rows[0]
         except Exception as exc:
-            log.warning('process_broker_tick enrich error trade=%s: %s', str((trade or {}).get('_id') or ''), exc)
-
-        trade_id         = str(trade.get('_id') or '')
-
-        # Per-trade "Trade monitoring" cadence gate (on LTP / Mid Candle / on
-        # Candle Close, set via the Edit Execution modal's execution_config_base.
-        # MonitoringMode). Missing/legacy trades default to today's real
-        # per-mode behaviour: continuous ("ltp") for live/fast-forward,
-        # the existing 30s heartbeat ("mid_candle") for forward-test.
-        from features.monitoring_throttle import should_evaluate as _should_evaluate_trade
-        _monitoring_default = 'mid_candle' if ctx.activation_mode == 'forward-test' else 'ltp'
-        _monitoring_mode = (trade.get('execution_config_base') or {}).get('MonitoringMode')
-        if not _should_evaluate_trade(trade_id, _monitoring_mode, default_mode=_monitoring_default):
-            continue
+            log.warning('process_broker_tick enrich error trade=%s: %s', trade_id, exc)
 
         strategy_id      = str(trade.get('strategy_id') or '')
         underlying       = str((trade.get('config') or {}).get('Ticker') or trade.get('ticker') or '')

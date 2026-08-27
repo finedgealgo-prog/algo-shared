@@ -1325,7 +1325,9 @@ class _DhanTickerManager:
         if listeners:
             payload = {
                 "timestamp":       now_dt.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3],
-                "ltp_map":         dict(self.ltp_map),
+                # Full ltp_map deliberately omitted — no listener reads it (only
+                # changed_ltp_map/spot_map below), and copying the whole map on every
+                # tick was pure waste that got worse the more tokens were subscribed.
                 "spot_map":        dict(self.spot_map),
                 "changed_ltp_map": changed,
                 # New, additive keys — a listener that only reads changed_ltp_map (existing

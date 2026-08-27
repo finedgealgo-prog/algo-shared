@@ -217,6 +217,23 @@ class LegRangeMonitor:
             str(leg.get('id') or leg) if isinstance(leg, dict) else str(leg)
             for leg in (trade.get('legs') or [])
         }
+
+        # leg_configs/rb_type are pure in-memory reads off `trade` (already in
+        # this monitor's 5s trade cache) — resolved BEFORE the DB query below
+        # so a trade with no range-breakout legs at all (the common case, most
+        # trades don't use this feature) skips that query entirely. This
+        # function runs once per second for every running live/forward-test/
+        # fast-forward trade, so an unconditional query here was a Mongo round
+        # trip per trade per second regardless of whether it ever applied.
+        leg_configs = resolve_trade_leg_configs(trade)
+        candidate_leg_ids = {
+            leg_id for leg_id, leg_cfg in leg_configs.items()
+            if leg_id not in already_entered_leg_ids
+            and parse_leg_range_breakout(leg_cfg)[0] != 'None'
+        }
+        if not candidate_leg_ids:
+            return
+
         try:
             already_queued_leg_ids = {
                 str(doc.get('leg_id') or '')
@@ -232,9 +249,10 @@ class LegRangeMonitor:
         except Exception:
             already_queued_leg_ids = set()
 
-        leg_configs = resolve_trade_leg_configs(trade)
         for leg_id, leg_cfg in leg_configs.items():
-            if leg_id in already_entered_leg_ids or leg_id in already_queued_leg_ids:
+            if leg_id not in candidate_leg_ids:
+                continue
+            if leg_id in already_queued_leg_ids:
                 continue
 
             rb_type, condition, start_hhmm, end_hhmm = parse_leg_range_breakout(leg_cfg)

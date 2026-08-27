@@ -29,11 +29,15 @@ from __future__ import annotations
 
 import time
 
-# Seconds between re-evaluations for each monitoring mode. "ltp" (0) means
-# no throttle — evaluate on every tick, matching today's live/fast-forward
-# default behaviour.
+# Seconds between re-evaluations for each monitoring mode. "ltp" used to mean
+# 0.0 (no throttle — evaluate on every single raw broker tick, which during
+# a busy option chain can be many times a second across thousands of
+# subscribed tokens). Changed to 1.0: SL/Target correctness only needs
+# per-second resolution, so this caps CPU/DB work per trade to once a second
+# instead of once per raw tick, without giving up real-time precision at
+# human/order-execution timescales.
 MONITORING_INTERVAL_SECONDS: dict[str, float] = {
-    "ltp": 0.0,
+    "ltp": 1.0,
     "mid_candle": 30.0,
     "candle_close": 60.0,
 }
@@ -81,8 +85,9 @@ def should_evaluate(trade_id: str, monitoring_mode: str | None, *, default_mode:
     interval = MONITORING_INTERVAL_SECONDS.get(mode, 0.0)
     if trade_id in _blocked_trade_ids:
         # Speed up to the fast retry cadence, but never SLOW DOWN a trade that's
-        # already faster than that (e.g. "ltp" is already every-tick — blocking
-        # it must not throttle it down to 3s).
+        # already faster than that (e.g. "ltp"'s own 1s cadence is already
+        # faster than the 3s retry cadence — blocking it must not throttle it
+        # down to 3s).
         interval = min(interval, BLOCKED_RETRY_INTERVAL_SECONDS) if interval > 0 else 0.0
     if interval <= 0:
         return True

@@ -57,21 +57,39 @@ def _load_mode_records(db: MongoData, trade_date: str, activation_mode: str, sco
     from features.execution_socket import _load_running_trade_records, _resolve_trade_leg_configs
 
     records = _load_running_trade_records(db, trade_date, activation_mode=activation_mode, scope=scope)
+    if not records:
+        return []
+
+    trade_ids = [str(item.get('_id') or '') for item in records]
+
+    # Batched open-leg count for this whole mode's trade batch in ONE aggregation,
+    # replacing what used to be a count_documents() round trip PER trade. This
+    # function is called every 250ms by _LiveFastMonitorSupervisor._run_once for
+    # each of live/fast-forward/forward-test — with even a couple dozen running
+    # trades that was hundreds of extra Mongo round trips a second just to build
+    # this status snapshot.
+    open_legs_by_trade: dict[str, int] = {}
+    try:
+        pipeline = [
+            {'$match': {'trade_id': {'$in': trade_ids}, 'status': 1}},
+            {'$group': {'_id': '$trade_id', 'count': {'$sum': 1}}},
+        ]
+        for row in db._db['algo_trade_positions_history'].aggregate(pipeline):
+            open_legs_by_trade[str(row.get('_id') or '')] = int(row.get('count') or 0)
+    except Exception:
+        pass
+
     result: list[dict[str, Any]] = []
     for item in records:
         trade_id = str(item.get('_id') or '')
-        full_trade = db._db['algo_trades'].find_one({'_id': trade_id}) or item
-        try:
-            open_legs = int(
-                db._db['algo_trade_positions_history'].count_documents(
-                    {'trade_id': trade_id, 'status': 1},
-                )
-            )
-        except Exception:
-            open_legs = 0
-        total_legs = len(_resolve_trade_leg_configs(full_trade) or {})
+        # `item` already comes from _load_running_trade_records's
+        # _serialize_trade_record (cache-hit or DB-fallback, both paths) which
+        # always carries 'strategy'/'config' — the only two fields
+        # _resolve_trade_leg_configs reads — so no need to re-fetch the full
+        # algo_trades doc here with a second per-trade round trip.
+        total_legs = len(_resolve_trade_leg_configs(item) or {})
         result.append({
-            '_id': str(item.get('_id') or ''),
+            '_id': trade_id,
             'activation_mode': str(item.get('activation_mode') or activation_mode),
             'name': str(item.get('name') or ''),
             'ticker': str(item.get('ticker') or ((item.get('config') or {}).get('Ticker') or '')),
@@ -80,7 +98,7 @@ def _load_mode_records(db: MongoData, trade_date: str, activation_mode: str, sco
             'group_name': str(((item.get('portfolio') or {}).get('group_name')) or ''),
             'group_id': str(((item.get('portfolio') or {}).get('group_id')) or ''),
             'user_id': str(item.get('user_id') or ''),
-            'open_legs': open_legs,
+            'open_legs': open_legs_by_trade.get(trade_id, 0),
             'total_legs': total_legs,
         })
     return result
@@ -90,10 +108,15 @@ def _has_fast_forward_quote_trades(db: MongoData, trade_date: str, activation_mo
     from features.execution_socket import _load_running_trade_records
     from features.fast_forward_event import should_use_fast_forward_quote
 
+    # Called every 250ms alongside _load_mode_records — same reasoning applies:
+    # should_use_fast_forward_quote only ever reads activation_mode/strategy/
+    # config (its top-level 'get_quote' check is dead in practice — nothing in
+    # this codebase ever writes get_quote at the document's top level, only
+    # nested under strategy/config), all of which the cached record from
+    # _load_running_trade_records already carries. No per-trade find_one needed.
     records = _load_running_trade_records(db, trade_date, activation_mode=activation_mode, scope=scope)
     for record in records:
-        full_trade = db._db['algo_trades'].find_one({'_id': str(record.get('_id') or '')}) or record
-        if should_use_fast_forward_quote(full_trade):
+        if should_use_fast_forward_quote(record):
             return True
     return False
 
