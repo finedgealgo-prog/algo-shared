@@ -395,7 +395,8 @@ def resolve_live_pending_entry_snapshot(
     # Next entry check finds _strike_locked=True → skips REST chain fetch entirely.
     if expiry:
         try:
-            from features.live_option_chain import fetch_full_chain, select_strike_live
+            from features.live_option_chain import fetch_full_chain, select_strike_live, entry_needs_greeks
+            from features.broker_gateway import dhan_slot_handicap_ms
             entry_kind = str(
                 contract_cfg.get('EntryType')
                 or leg_cfg.get('EntryType')
@@ -408,7 +409,10 @@ def resolve_live_pending_entry_snapshot(
                 or 'StrikeType.ATM'
             )
             position_str = str(leg_cfg.get('PositionType') or leg_cfg.get('position') or '')
-            chain = fetch_full_chain(db, underlying, expiry, spot_price)
+            chain = fetch_full_chain(
+                db, underlying, expiry, spot_price, compute_greeks=entry_needs_greeks(entry_kind),
+                handicap_ms=dhan_slot_handicap_ms(str(trade.get('activation_mode') or '')),
+            )
             if chain.get(option_type.upper()):
                 sel = select_strike_live(
                     chain, entry_kind, strike_param,

@@ -33,8 +33,15 @@ SUPPORTED_MODES = ('live', 'fast-forward', 'forward-test')
 FAST_FORWARD_LIKE_MODES = ('fast-forward', 'forward-test')
 
 # Forward Test checks SL/target/lazy-leg/entry conditions on a slow heartbeat
-# instead of every 0.25s supervisor tick — see the matching constant/comment
-# in live_tick_dispatcher.py for the tick-driven half of this same throttle.
+# instead of every 0.25s supervisor tick — this gate covers the entry-trigger
+# check (momentum/lazy-leg/pending-entry — see _run_entries_for_mode in
+# live_tick_dispatcher.py); SL/target/exit is throttled independently via
+# monitoring_throttle.py's per-trade MonitoringMode, default "mid_candle" =
+# this same 30s, so entry and exit stay on the same cadence for Forward Test
+# by default. (Briefly tried 1.0s for entry-only on 2026-08-28 to chase
+# sub-second entry latency — reverted same day: not worth the ~30x check
+# frequency for a paper-trading/simulation mode where exact-second entry
+# timing doesn't matter the way it does for Live.)
 FORWARD_TEST_QUOTE_CYCLE_INTERVAL_SECONDS = 30.0
 IST = timezone(timedelta(hours=5, minutes=30))
 

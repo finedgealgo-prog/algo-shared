@@ -4258,7 +4258,8 @@ def _process_momentum_pending_feature_legs(
                         ltp_map[token] = _chain_ltp
             else:
                 try:
-                    from features.live_option_chain import fetch_full_chain, select_strike_live  # type: ignore
+                    from features.live_option_chain import fetch_full_chain, select_strike_live, entry_needs_greeks  # type: ignore
+                    from features.broker_gateway import dhan_slot_handicap_ms  # type: ignore
                     opt_norm = option_type.upper()
                     tok_col  = db._db['active_option_tokens']
 
@@ -4279,11 +4280,13 @@ def _process_momentum_pending_feature_legs(
                         )
                         continue
 
-                    _cache_key = (underlying, live_expiry)
+                    _want_greeks = entry_needs_greeks(entry_kind)
+                    _cache_key = (underlying, live_expiry, _want_greeks)
                     # print(f'[PENDING FEATURE FLOW] trade_id={trade_id} leg_id={leg_id or "-"} mode={activation_mode or "-"} state=live_chain_about_to_fetch underlying={underlying} expiry={live_expiry} spot_price={spot_price}')
                     if _cache_key not in _live_chain_cache:
                         _live_chain_cache[_cache_key] = fetch_full_chain(
-                            db, underlying, live_expiry, spot_price, leg_id=leg_id
+                            db, underlying, live_expiry, spot_price, leg_id=leg_id, compute_greeks=_want_greeks,
+                            handicap_ms=dhan_slot_handicap_ms(activation_mode),
                         )
                     else:
                         entry_print(f'[LIVE CHAIN] leg={leg_id} reusing cached chain {underlying} {live_expiry}')
@@ -5471,13 +5474,18 @@ def _try_enter_pending_leg(db: MongoData, trade: dict, leg: dict,
                 pass
             expiry  = _resolve_expiry_from_tokens(tok_col, underlying, option_type.upper(), trade_date, _expiry_kind, broker_filter=_ff_broker_filter) or ''
         # Always fetch full live option chain and select strike — no conditions.
-        from features.live_option_chain import fetch_full_chain, select_strike_live  # type: ignore
-        _chain_cache_key = (underlying, expiry)
+        from features.live_option_chain import fetch_full_chain, select_strike_live, entry_needs_greeks  # type: ignore
+        from features.broker_gateway import dhan_slot_handicap_ms  # type: ignore
+        _want_greeks = entry_needs_greeks(entry_kind)
+        _chain_cache_key = (underlying, expiry, _want_greeks)
         if live_chain_cache is not None and _chain_cache_key in live_chain_cache:
             _chain = live_chain_cache[_chain_cache_key]
             entry_print(f'[LIVE CHAIN] leg={leg_id_log} reusing cached chain {underlying} {expiry}')
         else:
-            _chain = fetch_full_chain(db, underlying, expiry, spot_price, leg_id=leg_id_log)
+            _chain = fetch_full_chain(
+                db, underlying, expiry, spot_price, leg_id=leg_id_log, compute_greeks=_want_greeks,
+                handicap_ms=dhan_slot_handicap_ms(activation_mode),
+            )
             if live_chain_cache is not None:
                 live_chain_cache[_chain_cache_key] = _chain
         if not _chain.get('CE') and not _chain.get('PE'):
@@ -5909,7 +5917,12 @@ def _try_enter_pending_leg(db: MongoData, trade: dict, leg: dict,
     # If full chain was already fetched (DeltaRange / Premium entry), chain_delta is
     # already in mode_entry_payload — use it directly, no extra Kite call.
     # For known-strike legs (ATM, re-entry etc.), fetch single-strike delta via WS+REST.
-    if activation_mode in {'live', 'fast-forward', 'forward-test'} and strike and option_type:
+    # Gated on 'DeltaRange' up front — this whole block's result only ever feeds the
+    # range check below, so a non-DeltaRange entry (Premium etc, chain fetched above
+    # with compute_greeks=False) would otherwise always see chain_delta==0.0 and pay
+    # for a needless get_live_delta_for_strike() REST round trip for nothing.
+    _entry_kind = str(leg_cfg.get('EntryType') or '').strip()
+    if activation_mode in {'live', 'fast-forward', 'forward-test'} and strike and option_type and 'DeltaRange' in _entry_kind:
         try:
             _live_delta = _safe_float(mode_entry_payload.get('chain_delta'))
             _live_ltp   = _safe_float(mode_entry_payload.get('ltp'))
@@ -5924,8 +5937,7 @@ def _try_enter_pending_leg(db: MongoData, trade: dict, leg: dict,
                 # f'[PRE-ENTRY DELTA] leg={leg_id_str} underlying={underlying} expiry={expiry} '
                 # f'strike={strike} opt={option_type} delta={_live_delta} ltp={_live_ltp} iv={_live_iv}%'
             # )
-            _entry_kind = str(leg_cfg.get('EntryType') or '').strip()
-            if 'DeltaRange' in _entry_kind and _live_delta != 0.0:
+            if _live_delta != 0.0:
                 _sp_raw = leg_cfg.get('StrikeParameter') or {}
                 _lower = _safe_float((_sp_raw if isinstance(_sp_raw, dict) else {}).get('LowerRange', 0)) / 100.0
                 _upper = _safe_float((_sp_raw if isinstance(_sp_raw, dict) else {}).get('UpperRange', 0)) / 100.0
