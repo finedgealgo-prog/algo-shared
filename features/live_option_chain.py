@@ -277,6 +277,7 @@ def fetch_full_chain(
     leg_id: str = '',
     strike_window: int = 0,
     compute_greeks: bool = True,
+    handicap_ms: float = 0.0,
 ) -> dict[str, list[dict]]:
     """
     Fetch strikes for the expiry from Kite/Dhan (both CE and PE). Computes
@@ -355,7 +356,7 @@ def fetch_full_chain(
 
         if _broker == 'dhan':
             try:
-                return _fetch_full_chain_from_dhan(db, underlying, expiry, spot_price, leg_id, strike_window, compute_greeks)
+                return _fetch_full_chain_from_dhan(db, underlying, expiry, spot_price, leg_id, strike_window, compute_greeks, handicap_ms)
             except Exception as exc:
                 log.warning('[DHAN CHAIN] leg=%s chain fetch error underlying=%s expiry=%s: %s',
                             leg_id, underlying, expiry, exc)
@@ -380,6 +381,7 @@ def _fetch_full_chain_from_dhan(
     leg_id: str,
     strike_window: int = 0,
     compute_greeks: bool = True,
+    handicap_ms: float = 0.0,
 ) -> dict[str, list[dict]]:
     """
     Fetch option chain for Dhan broker.
@@ -510,7 +512,7 @@ def _fetch_full_chain_from_dhan(
     broker_quotes: dict[str, dict] = {}
     broker_depth: dict[str, dict] = {}
     with ThreadPoolExecutor(max_workers=2) as _pool:
-        _fut_quotes = _pool.submit(get_broker_rest_quotes, all_tok_ids, db._db, ws_segments)
+        _fut_quotes = _pool.submit(get_broker_rest_quotes, all_tok_ids, db._db, ws_segments, handicap_ms)
         _fut_depth = _pool.submit(get_broker_ws_depth, all_tok_ids)
         try:
             broker_quotes = _fut_quotes.result()
@@ -531,7 +533,7 @@ def _fetch_full_chain_from_dhan(
     _missing_depth: list[str] = [t for t in all_tok_ids if t not in broker_depth]
     try:
         if _missing_depth:
-            broker_depth.update(get_broker_rest_depth(_missing_depth, db._db, ws_segments))
+            broker_depth.update(get_broker_rest_depth(_missing_depth, db._db, ws_segments, handicap_ms))
     except Exception as exc:
         log.warning('[DHAN CHAIN] leg=%s broker_depth error: %s', leg_id, exc)
     _dlap(f'broker_depth (ws_hit={len(broker_depth) - len(_missing_depth)}, rest_fallback={len(_missing_depth)})')
@@ -549,6 +551,7 @@ def _fetch_full_chain_from_dhan(
     # zeroed out (see the "ltp > 0 and spot_price > 0" gate below).
     if spot_price <= 0:
         try:
+            tok_col = db._db['active_option_tokens']
             _fut_doc = tok_col.find_one(
                 {
                     'broker': 'dhan', 'instrument': str(underlying or '').strip().upper(), 'option_type': 'FUT',
@@ -561,7 +564,7 @@ def _fetch_full_chain_from_dhan(
                 _fut_tok = str(_fut_doc.get('token') or _fut_doc.get('tokens') or '').strip()
                 if _fut_tok:
                     from features.broker_gateway import get_broker_rest_quotes as _get_fut_quote  # type: ignore
-                    _fut_quotes = _get_fut_quote([_fut_tok], db._db, {_fut_tok: str(_fut_doc.get('ws_segment') or 'MCX_COMM')})
+                    _fut_quotes = _get_fut_quote([_fut_tok], db._db, {_fut_tok: str(_fut_doc.get('ws_segment') or 'MCX_COMM')}, handicap_ms)
                     _fut_ltp = _safe_float((_fut_quotes.get(_fut_tok) or {}).get('ltp'))
                     if _fut_ltp > 0:
                         spot_price = _fut_ltp
@@ -977,6 +980,18 @@ def _print_combined_table(
 
 
 # ── strike selection from live chain ─────────────────────────────────────────
+
+def entry_needs_greeks(entry_kind: str) -> bool:
+    """True only for EntryByDelta / EntryByDeltaRange — every other entry kind
+    (Premium*, ATM/OTMn/ITMn, StraddlePrice, SyntheticFuture, AtmMultiplier) only
+    ever reads ltp off a chain row, never iv/delta/gamma/theta/vega, so callers
+    resolving one of those don't need fetch_full_chain's compute_greeks=True
+    Black-Scholes pass at all. Matches the same substring convention already used
+    for this check elsewhere (e.g. execution_socket.py's 'DeltaRange' in
+    entry_kind, kite_delta_chain.py's _DELTA_ENTRY_TYPES) — no other entry_kind
+    string contains "Delta"."""
+    return 'Delta' in str(entry_kind or '')
+
 
 def select_strike_live(
     chain: dict[str, list[dict]],

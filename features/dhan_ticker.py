@@ -120,6 +120,18 @@ DHAN_MAX_TOKENS             = 5000
 # Account ceiling is 5 connections total: 1 main (live) + up to 4 chain-feed pool
 # connections (auto-opened as each fills up) = all 5 of Dhan's allowance used.
 MAX_CHAIN_POOL_SIZE         = 4
+# 2026-08-28 incident: a burst of warm_chain_tokens() calls (many running trades'
+# distinct tokens crossing the 4500-headroom cap within one prewarm pass — see
+# option_leg_prewarm.py) pushed 2-3 new chain-pool slots to open their FIRST
+# WebSocket handshake back-to-back, zero gap between them. Dhan's server read that
+# as a handshake burst from the same clientId/IP and returned 429 "Too many
+# requests... client id is blocked". _run_chain_ws's existing reconnect backoff
+# (5s doubling to 60s) only applies AFTER a disconnect — it does nothing for the
+# very first connect of a newly-allocated slot, nor for several slots' first
+# connects landing in the same instant. This stagger enforces a minimum gap
+# between ANY two chain-feed handshake attempts (first connect or reconnect
+# alike), instance-wide across the whole pool, closing that gap directly.
+MIN_CHAIN_WS_CONNECT_STAGGER_SECONDS = 3.0
 
 
 def _load_dhan_spot_tokens(db) -> tuple[dict[str, str], str]:
@@ -295,6 +307,10 @@ class _DhanTickerManager:
         self._chain_stopped:   bool          = False
         self.chain_subscribed_tokens: set[str] = set()   # global dedup across the whole pool
         self._chain_pool: list[dict] = []   # [{ws, started, tokens_by_exchange, count}, ...]
+        # See MIN_CHAIN_WS_CONNECT_STAGGER_SECONDS — shared across every pool-slot
+        # thread of this one ticker manager instance.
+        self._chain_ws_connect_lock          = threading.Lock()
+        self._last_chain_ws_connect_attempt_at: float = 0.0
         self._user_id:      str = ""
         self._access_token: str = ""
 
@@ -803,6 +819,18 @@ class _DhanTickerManager:
             except Exception as exc:
                 logger.warning("[DHAN CHAIN FEED] subscribe send error: %s", exc)
 
+    def _stagger_chain_ws_connect(self) -> None:
+        """Block until at least MIN_CHAIN_WS_CONNECT_STAGGER_SECONDS has passed
+        since the last chain-feed handshake attempt (first connect or
+        reconnect, any pool slot) — see MIN_CHAIN_WS_CONNECT_STAGGER_SECONDS'
+        comment for the incident this closes."""
+        import time
+        with self._chain_ws_connect_lock:
+            wait = MIN_CHAIN_WS_CONNECT_STAGGER_SECONDS - (time.time() - self._last_chain_ws_connect_attempt_at)
+            if wait > 0:
+                time.sleep(wait)
+            self._last_chain_ws_connect_attempt_at = time.time()
+
     def _run_chain_ws(self, idx: int) -> None:
         try:
             import websocket
@@ -849,6 +877,7 @@ class _DhanTickerManager:
 
         retry_delay = 5
         while not self._chain_stopped:
+            self._stagger_chain_ws_connect()
             try:
                 ws_app = websocket.WebSocketApp(
                     ws_url,

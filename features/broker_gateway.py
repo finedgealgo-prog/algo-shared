@@ -298,6 +298,17 @@ _DHAN_QUOTE_MIN_INTERVAL = 1.05  # seconds
 _DHAN_QUOTE_GATE_COLLECTION = "dhan_quote_rate_gate"
 _DHAN_QUOTE_GATE_ID = "clock"
 
+# Small head-start for Live-mode callers racing Fast-Forward/Forward-Test for the
+# same freshly-available Dhan rate-gate slot (see wait_for_dhan_slot's handicap_ms).
+# 80ms ≈ several of _claim_dhan_slot's own 20ms retry ticks — comfortably enough for
+# Live to win the race almost always, small enough that FF/FT's rare cold-token REST
+# fallback (option_leg_prewarm.py keeps this rare) barely notices.
+NON_LIVE_DHAN_SLOT_HANDICAP_MS = 80.0
+
+
+def dhan_slot_handicap_ms(activation_mode: str) -> float:
+    return 0.0 if str(activation_mode or '').strip() == 'live' else NON_LIVE_DHAN_SLOT_HANDICAP_MS
+
 
 def _dhan_gate_id(client_id: str = "") -> str:
     """
@@ -350,7 +361,7 @@ def _claim_dhan_slot(min_interval: float, client_id: str = "") -> tuple[bool, fl
     return False, float((existing or {}).get("last_call_at") or now)
 
 
-def wait_for_dhan_slot(min_interval: float = _DHAN_QUOTE_MIN_INTERVAL, client_id: str = "") -> None:
+def wait_for_dhan_slot(min_interval: float = _DHAN_QUOTE_MIN_INTERVAL, client_id: str = "", handicap_ms: float = 0.0) -> None:
     """
     Block until this account's Dhan rate-gate clock (Mongo-backed,
     cross-process, per client_id — see _claim_dhan_slot) has a free slot,
@@ -364,7 +375,14 @@ def wait_for_dhan_slot(min_interval: float = _DHAN_QUOTE_MIN_INTERVAL, client_id
     the quote pollers instead of running their own independent sleep() and
     429-ing each other, which is the exact failure mode this gate was
     built for.
+
+    handicap_ms: a Fast-Forward/Forward-Test caller (see dhan_slot_handicap_ms)
+    sleeps this long BEFORE its first claim attempt, giving a same-moment Live
+    request first crack at a freshly-available slot. 0 (Live, and every other
+    caller) is a no-op — behavior identical to before this parameter existed.
     """
+    if handicap_ms > 0:
+        time.sleep(handicap_ms / 1000.0)
     while True:
         claimed, last_call_at = _claim_dhan_slot(min_interval, client_id)
         if claimed:
@@ -405,7 +423,7 @@ def dhan_quote_post(req_body: dict, access_token: str, client_id: str, timeout: 
     return _dhan_quote_http(req_body, access_token, client_id, timeout)
 
 
-def dhan_quote_post_blocking(req_body: dict, access_token: str, client_id: str, timeout: float = 15.0):
+def dhan_quote_post_blocking(req_body: dict, access_token: str, client_id: str, timeout: float = 15.0, handicap_ms: float = 0.0):
     """
     Same call as dhan_quote_post(), but waits for this account's rate-gate
     slot instead of skipping when busy — for callers where a skip means
@@ -416,8 +434,10 @@ def dhan_quote_post_blocking(req_body: dict, access_token: str, client_id: str, 
     far under the 1.05s gate — so the second one always lost the race and
     the entire chain rendered as ltp=0 on every single load, not just under
     real rate-limit contention.
+
+    handicap_ms: see wait_for_dhan_slot / dhan_slot_handicap_ms.
     """
-    wait_for_dhan_slot(client_id=client_id)
+    wait_for_dhan_slot(client_id=client_id, handicap_ms=handicap_ms)
     return _dhan_quote_http(req_body, access_token, client_id, timeout)
 
 
@@ -425,6 +445,7 @@ def get_broker_rest_quotes(
     token_ids: list[str],
     db,
     ws_segments: dict[str, str] | None = None,
+    handicap_ms: float = 0.0,
 ) -> dict[str, dict]:
     """
     Return {token_str: {"ltp": float, "oi": int}} using:
@@ -603,7 +624,7 @@ def get_broker_rest_quotes(
                 continue
 
             resp = (
-                dhan_quote_post_blocking(req_body, access_token, client_id, timeout=10.0)
+                dhan_quote_post_blocking(req_body, access_token, client_id, timeout=10.0, handicap_ms=handicap_ms)
                 if _has_never_seen
                 else dhan_quote_post(req_body, access_token, client_id, timeout=10.0)
             )
@@ -746,11 +767,12 @@ def _fetch_dhan_depth_async(
     client_id: str,
     numeric_to_original: dict[str, str],
     inflight_keys: list[str],
+    handicap_ms: float = 0.0,
 ) -> None:
     """Background-thread body for get_broker_rest_depth's cache-miss case — waits
     for the shared rate-gate slot and fetches, off the request thread."""
     try:
-        resp = dhan_quote_post_blocking(req_body, access_token, client_id, timeout=10.0)
+        resp = dhan_quote_post_blocking(req_body, access_token, client_id, timeout=10.0, handicap_ms=handicap_ms)
         _apply_dhan_depth_response(resp, req_body, numeric_to_original)
     except Exception as exc:
         import logging
@@ -789,6 +811,7 @@ def get_broker_rest_depth(
     token_ids: list[str],
     db,
     ws_segments: dict[str, str] | None = None,
+    handicap_ms: float = 0.0,
 ) -> dict[str, dict]:
     """
     REST fallback for {token_str: {"bid": float, "ask": float, "prev_close":
@@ -894,7 +917,7 @@ def get_broker_rest_depth(
 
             threading.Thread(
                 target=_fetch_dhan_depth_async,
-                args=(req_body, access_token, client_id, _numeric_to_original, batch_original_ids),
+                args=(req_body, access_token, client_id, _numeric_to_original, batch_original_ids, handicap_ms),
                 daemon=True,
                 name="dhan_depth_fetch",
             ).start()
