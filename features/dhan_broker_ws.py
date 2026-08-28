@@ -111,6 +111,36 @@ def generate_access_token(request_token: str) -> str:
     raise NotImplementedError("Dhan does not use request_token OAuth flow")
 
 
+def decode_access_token_expiry(access_token: str) -> str:
+    """Read the `exp` claim straight out of the Dhan access_token's own JWT
+    payload (unverified — no need to check the signature, we just received
+    this token directly from Dhan) and return it as an ISO8601 UTC string.
+
+    Callers (dhan_totp_login.py, /broker/dhan/callback, /broker/dhan/renew-token)
+    used to trust generateAccessToken/consumeApp-consent's `expiryTime` field
+    alone; when that key was ever missing/renamed the expiry silently ended up
+    "" in kite_market_config/broker_configuration. The token is a JWT with its
+    own `exp` (unix timestamp) claim, so decoding it locally is a source of
+    truth that doesn't depend on the response body shape at all.
+    """
+    try:
+        import base64
+        import json
+        from datetime import datetime, timezone
+
+        parts = (access_token or "").split(".")
+        if len(parts) != 3:
+            return ""
+        padded = parts[1] + "=" * (-len(parts[1]) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(padded))
+        exp = payload.get("exp")
+        if not exp:
+            return ""
+        return datetime.fromtimestamp(int(exp), tz=timezone.utc).isoformat()
+    except Exception:
+        return ""
+
+
 def validate_access_token(access_token: str = "") -> bool:
     """Validate by calling Dhan profile API."""
     try:

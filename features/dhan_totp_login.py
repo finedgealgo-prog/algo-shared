@@ -96,7 +96,8 @@ def refresh_dhan_token_via_totp() -> dict:
             _notify_totp_result(db, False, message)
             return {"ok": False, "message": message}
 
-        expiry_time = str(data.get("expiryTime") or "").strip()
+        from features.dhan_broker_ws import decode_access_token_expiry  # type: ignore
+        expiry_time = str(data.get("expiryTime") or "").strip() or decode_access_token_expiry(access_token)
         resolved_client_id = str(data.get("dhanClientId") or client_id).strip()
 
         save_credentials_to_db(db, resolved_client_id, access_token)
@@ -114,7 +115,7 @@ def refresh_dhan_token_via_totp() -> dict:
         if api_key and api_secret:
             result = db._db["broker_configuration"].update_many(
                 {"api_key": api_key, "api_secret": api_secret, "broker_type": "live"},
-                {"$set": {"access_token": access_token, "login_time": login_time}},
+                {"$set": {"access_token": access_token, "login_time": login_time, "expiry_time": expiry_time}},
             )
             mirrored = result.matched_count
 
