@@ -72,10 +72,25 @@ def normalize_crypto_underlying(ticker: str) -> str:
     check) being individually correct once actually reached.
 
     Returns the bare underlying ("BTC"/"ETH") if `ticker` names a known
-    Delta underlying (with or without a trailing "USD"), else ''.
+    Delta underlying (with or without a trailing "USD" and/or a leading
+    "DELTA_"), else ''.
+
+    "DELTA_BTCUSD"/"DELTA_ETHUSD": strategies imported from the Algo Test
+    desktop app (.algtst files) carry this Delta-prefixed Ticker instead of
+    the admin UI's own "BTCUSD"/"ETHUSD" (see backtest_engine.py's
+    CRYPTO_TICKER_MAP, which already resolves both spellings for its own
+    narrower purpose — mapping to a parquet symbol= folder). This function
+    never learned that second spelling, so an Algo-Test-imported strategy's
+    ticker silently failed crypto-detection here too — including inside
+    compute_strategy_mtm (trading_core.py), which feeds real SL/Target and
+    broker-level square-off decisions: contract_value defaulted to 1.0
+    instead of 0.001/0.01, producing a ~1000x/~100x wrong MTM for exactly
+    the strategies this was supposed to protect.
     """
     from features.delta_exchange_client import DELTA_CONTRACT_VALUE
     text = str(ticker or '').strip().upper()
+    if text.startswith('DELTA_'):
+        text = text[6:]
     if text in DELTA_CONTRACT_VALUE:
         return text
     if text.endswith('USD') and text[:-3] in DELTA_CONTRACT_VALUE:

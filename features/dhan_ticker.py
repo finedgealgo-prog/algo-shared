@@ -133,6 +133,28 @@ MAX_CHAIN_POOL_SIZE         = 4
 # alike), instance-wide across the whole pool, closing that gap directly.
 MIN_CHAIN_WS_CONNECT_STAGGER_SECONDS = 3.0
 
+# A 429 handshake response means Dhan has already blocked this clientId/IP for some
+# cooldown window it controls, not us — the plain exponential backoff below (5s doubling
+# to a 60s cap) has no awareness of that and just keeps retrying every <=60s, hitting the
+# still-blocked endpoint over and over and re-logging the identical 429 each time. Any
+# reconnect loop that sees this specific error backs off this much longer instead, so it
+# stops hammering Dhan while blocked and the log actually goes quiet until the block clears.
+RATE_LIMIT_BACKOFF_SECONDS = 300.0
+
+# How long the chain-feed retry loop waits before re-checking Dhan token validity
+# (via the profile API) once it's found the token invalid/expired/missing — see
+# _run_chain_ws. A stale token doesn't fix itself in 5s the way a dropped socket
+# might, and dhan_totp_login.py's daily refresh is the only thing that ever makes
+# it valid again, so this just needs to be short enough that the chain feed comes
+# back up promptly after that refresh — not the short 5s reconnect ladder used for
+# an otherwise-healthy connection that merely dropped.
+INVALID_TOKEN_RECHECK_SECONDS = 60.0
+
+
+def _is_rate_limited_error(error) -> bool:
+    msg = str(error).lower()
+    return "429" in msg or "client id is blocked" in msg or "too many requests" in msg
+
 
 def _load_dhan_spot_tokens(db) -> tuple[dict[str, str], str]:
     """Load Dhan spot tokens from market_feed_tokens collection (broker=dhan)."""
@@ -247,6 +269,7 @@ class _DhanTickerManager:
         self._ws              = None
         self._lock            = threading.Lock()
         self._stopped         = False
+        self._rate_limited    = False  # set by _on_error when Dhan returns 429 — see RATE_LIMIT_BACKOFF_SECONDS
         self._listeners: list = []
 
         self.ltp_map:         dict[str, float] = {}
@@ -313,6 +336,10 @@ class _DhanTickerManager:
         self._last_chain_ws_connect_attempt_at: float = 0.0
         self._user_id:      str = ""
         self._access_token: str = ""
+        # Stashed by start() purely so _run_chain_ws's retry loop can re-read
+        # kite_market_config on every reconnect attempt (see that method) —
+        # not used anywhere else, and never a new/separate connection.
+        self._db = None
 
     # ── public ────────────────────────────────────────────────────────────────
 
@@ -354,6 +381,7 @@ class _DhanTickerManager:
             if self.status == "running":
                 return {"ok": False, "message": "Already running"}
 
+            self._db = db
             cfg = db["kite_market_config"].find_one({"broker": "dhan", "enabled": True})
             if not cfg:
                 self.status    = "error"
@@ -831,6 +859,32 @@ class _DhanTickerManager:
                 time.sleep(wait)
             self._last_chain_ws_connect_attempt_at = time.time()
 
+    def _current_valid_dhan_credentials(self) -> tuple[str, str] | None:
+        """Re-reads user_id/access_token fresh from kite_market_config (not
+        the copy start() captured, which goes stale the moment a daily
+        TOTP refresh — dhan_totp_login.py — writes a new token to Mongo
+        without this ticker restarting) and validates it via the same
+        profile-API check start() itself uses. Returns None if credentials
+        are missing/disabled or the token doesn't actually authenticate —
+        callers must treat that as "don't attempt to connect right now",
+        not fall back to a stale token."""
+        if self._db is None:
+            return None
+        try:
+            cfg = self._db["kite_market_config"].find_one({"broker": "dhan", "enabled": True})
+        except Exception as exc:
+            logger.warning("[DHAN CHAIN FEED] credential re-fetch failed: %s", exc)
+            return None
+        if not cfg:
+            return None
+        user_id = str(cfg.get("user_id") or cfg.get("dhan_client_id") or "").strip()
+        access_token = str(cfg.get("access_token") or "").strip()
+        if not user_id or not access_token:
+            return None
+        if not self._validate_token(access_token)["ok"]:
+            return None
+        return user_id, access_token
+
     def _run_chain_ws(self, idx: int) -> None:
         try:
             import websocket
@@ -841,13 +895,6 @@ class _DhanTickerManager:
             return
 
         entry = self._chain_pool[idx]
-        params = urlencode({
-            "version":  "2",
-            "token":    self._access_token,
-            "clientId": self._user_id,
-            "authType": "2",
-        })
-        ws_url = f"{DHAN_WS_BASE}?{params}"
 
         def _on_open(ws):
             entry["ws"] = ws
@@ -862,8 +909,13 @@ class _DhanTickerManager:
             if isinstance(message, bytes):
                 self._handle_chain_binary(message)
 
+        rate_limited = False
+
         def _on_error(ws, error):
+            nonlocal rate_limited
             logger.warning("[DHAN CHAIN FEED #%d] ws error: %s", idx + 1, error)
+            if _is_rate_limited_error(error):
+                rate_limited = True
 
         def _on_close(ws, close_status_code, close_msg):
             # print(f"[DHAN CHAIN FEED #{idx + 1}] closed status={close_status_code} msg={close_msg}")
@@ -876,8 +928,41 @@ class _DhanTickerManager:
                 pass
 
         retry_delay = 5
+        was_invalid = False
         while not self._chain_stopped:
+            # Re-validate against Dhan's own profile API before every attempt — a
+            # dropped/failed handshake here almost always means the stored token is
+            # stale (main ticker's own start() already gates on this; the chain pool
+            # never did, which is what let it hammer Dhan with a known-bad token in
+            # a tight reconnect loop — see the module's dhan_totp_login.py refresh
+            # flow for how a fresh token actually appears). Skip the WS attempt
+            # entirely, and the DB read, when there's nothing valid to try.
+            credentials = self._current_valid_dhan_credentials()
+            if credentials is None:
+                if not was_invalid:
+                    logger.warning(
+                        "[DHAN CHAIN FEED #%d] no valid Dhan token right now — pausing "
+                        "reconnects until kite_market_config has one (rechecking every %.0fs)",
+                        idx + 1, INVALID_TOKEN_RECHECK_SECONDS,
+                    )
+                    was_invalid = True
+                time.sleep(INVALID_TOKEN_RECHECK_SECONDS)
+                continue
+            if was_invalid:
+                logger.info("[DHAN CHAIN FEED #%d] valid Dhan token found again — resuming", idx + 1)
+                was_invalid = False
+                retry_delay = 5
+            self._user_id, self._access_token = credentials
+            params = urlencode({
+                "version":  "2",
+                "token":    self._access_token,
+                "clientId": self._user_id,
+                "authType": "2",
+            })
+            ws_url = f"{DHAN_WS_BASE}?{params}"
+
             self._stagger_chain_ws_connect()
+            rate_limited = False
             try:
                 ws_app = websocket.WebSocketApp(
                     ws_url,
@@ -898,6 +983,14 @@ class _DhanTickerManager:
             if self._chain_stopped:
                 break
             entry["ws"] = None
+            if rate_limited:
+                logger.warning(
+                    "[DHAN CHAIN FEED #%d] clientId rate-limited by Dhan — backing off %.0fs",
+                    idx + 1, RATE_LIMIT_BACKOFF_SECONDS,
+                )
+                time.sleep(RATE_LIMIT_BACKOFF_SECONDS)
+                retry_delay = 5  # reset the ladder — the long cooldown above already did the waiting
+                continue
             # print(f"[DHAN CHAIN FEED #{idx + 1}] disconnected — reconnecting in {retry_delay}s...")
             time.sleep(retry_delay)
             retry_delay = min(retry_delay * 2, 60)
@@ -1098,6 +1191,8 @@ class _DhanTickerManager:
         def _on_error(ws, error):
             self.error_msg = str(error)
             logger.error("[DHAN TICKER] ws error: %s", error)
+            if _is_rate_limited_error(error):
+                self._rate_limited = True
 
         def _on_close(ws, close_status_code, close_msg):
             # print(f"[DHAN TICKER] closed status={close_status_code} msg={close_msg}")
@@ -1114,6 +1209,7 @@ class _DhanTickerManager:
         # ── Auto-reconnect loop ────────────────────────────────────────────
         retry_delay = 5
         while not self._stopped:
+            self._rate_limited = False
             try:
                 ws_app = websocket.WebSocketApp(
                     ws_url,
@@ -1134,8 +1230,16 @@ class _DhanTickerManager:
             if self._stopped:
                 break
 
-            # print(f"[DHAN TICKER] disconnected — reconnecting in {retry_delay}s...")
             self.status = "reconnecting"
+            if self._rate_limited:
+                logger.warning(
+                    "[DHAN TICKER] clientId rate-limited by Dhan — backing off %.0fs",
+                    RATE_LIMIT_BACKOFF_SECONDS,
+                )
+                time.sleep(RATE_LIMIT_BACKOFF_SECONDS)
+                retry_delay = 5  # reset the ladder — the long cooldown above already did the waiting
+                continue
+            # print(f"[DHAN TICKER] disconnected — reconnecting in {retry_delay}s...")
             time.sleep(retry_delay)
             retry_delay = min(retry_delay * 2, 60)   # exponential backoff, max 60s
 

@@ -41,6 +41,17 @@ OPTION_CHAIN_COLLECTION = "option_chain_historical_data"
 SPOT_COLLECTION = "option_chain_index_spot"
 VIX_SPOT_TOKEN = "NSE_00"
 
+# Crypto (Delta Exchange, BTC/ETH) legs/spot don't live in either collection
+# above — those are NSE-only. crypto_live_option_chain_collector.py (algo.
+# simulator) writes a fresh BTC/ETH snapshot every minute into stock_data.
+# option_chain instead: leg rows keyed by `security_id` (Delta's own option
+# symbol, e.g. 'C-BTC-81000-110926' — see delta_exchange_client._parse_
+# option_symbol), spot price riding on every strike's own doc as `spot_price`.
+# See _fetch_crypto_leg_historical/_fetch_crypto_spot_historical below.
+CRYPTO_OPTION_CHAIN_COLLECTION = "option_chain"
+_CRYPTO_UNDERLYINGS = {"BTC", "ETH"}
+_CRYPTO_SPOT_NAMES = {"BTCUSD", "ETHUSD"}  # matches delta_exchange_client.fetch_perpetual_ticker's own {underlying}USD symbol
+
 # Underlying/VIX names that can appear in the same tokens= list as option
 # legs (get_mtm_historical_data_range) — these live in option_chain_index_spot,
 # not option_chain_historical_data, and are looked up by name, not by a
@@ -193,6 +204,118 @@ def _fetch_backtest_historical(
             "close":  closes,
             "volume": ois,
         }
+
+    return result
+
+
+# ── crypto (Delta Exchange, BTC/ETH) path ──────────────────────────────────────
+
+def _is_crypto_leg_token(token_key: str) -> bool:
+    """'C-BTC-81000-110926' / 'P-ETH-3200-300826' — Delta's own option
+    symbol format, same shape delta_exchange_client._parse_option_symbol
+    parses. Distinguishes a crypto leg from an NSE numeric/broker-prefixed
+    token (which never contains '-') without needing a separate token list
+    param through the whole call chain."""
+    parts = token_key.split("-")
+    return len(parts) == 4 and parts[0] in ("C", "P") and parts[1] in _CRYPTO_UNDERLYINGS
+
+
+def _fetch_crypto_leg_historical(
+    db,
+    token_keys: list[str],
+    from_ts: str,
+    to_ts: str,
+) -> dict:
+    """Crypto twin of _fetch_backtest_historical — same close-only OHLCV
+    convention (this collector only ever stores one price per strike per
+    minute, no true intra-minute OHLC — see crypto_live_option_chain_
+    collector.py's own docstring), sourced from stock_data.option_chain's
+    `security_id` field instead of option_chain_historical_data's `token`."""
+    result: dict[str, dict] = {}
+
+    for token_key in token_keys:
+        query: dict[str, Any] = {
+            "security_id": token_key,
+            "timestamp": {"$gte": from_ts, "$lte": to_ts},
+        }
+        try:
+            docs = list(
+                db._db[CRYPTO_OPTION_CHAIN_COLLECTION].find(
+                    query, {"_id": 0, "timestamp": 1, "close": 1, "oi": 1},
+                ).sort("timestamp", 1)
+            )
+        except Exception as exc:
+            log.warning("[mtm_historical] crypto leg query error token=%s: %s", token_key, exc)
+            continue
+        if not docs:
+            log.info("[mtm_historical] no crypto leg docs found for token=%s date=%s..%s", token_key, from_ts, to_ts)
+            continue
+
+        timestamps, closes, ois = [], [], []
+        for doc in docs:
+            ts = str(doc.get("timestamp") or "").strip()
+            if not ts:
+                continue
+            timestamps.append(ts)
+            closes.append(float(doc.get("close") or 0.0))
+            ois.append(float(doc.get("oi") or 0.0))
+
+        result[token_key] = {
+            "timestamp": timestamps,
+            "open":   closes,
+            "high":   closes,
+            "low":    closes,
+            "close":  closes,
+            "volume": ois,
+        }
+
+    return result
+
+
+def _fetch_crypto_spot_historical(
+    db,
+    spot_keys: list[str],
+    from_ts: str,
+    to_ts: str,
+) -> dict:
+    """'BTCUSD'/'ETHUSD' — crypto twin of _fetch_index_spot_historical.
+    spot_price rides on every strike's own doc in stock_data.option_chain
+    (there's no separate crypto spot collection the way NSE has option_
+    chain_index_spot), so this scans one underlying's rows and de-dupes to
+    one point per timestamp."""
+    result: dict[str, dict] = {}
+    col = db._db[CRYPTO_OPTION_CHAIN_COLLECTION]
+
+    for key in spot_keys:
+        underlying = key[:-3] if key.endswith("USD") else key  # 'BTCUSD' -> 'BTC'
+        query = {"underlying": underlying, "timestamp": {"$gte": from_ts, "$lte": to_ts}}
+        try:
+            docs = list(
+                col.find(query, {"_id": 0, "timestamp": 1, "spot_price": 1}).sort("timestamp", 1)
+            )
+        except Exception as exc:
+            log.warning("[mtm_historical] crypto spot query error key=%s: %s", key, exc)
+            continue
+
+        seen_ts: set[str] = set()
+        timestamps, closes = [], []
+        for doc in docs:
+            ts = str(doc.get("timestamp") or "").strip()
+            if not ts or ts in seen_ts:
+                continue  # same minute repeats once per strike in this collection — one point per timestamp
+            seen_ts.add(ts)
+            timestamps.append(ts)
+            closes.append(float(doc.get("spot_price") or 0.0))
+
+        if timestamps:
+            result[key] = {
+                "timestamp": timestamps,
+                "open":   closes,
+                "high":   closes,
+                "low":    closes,
+                "close":  closes,
+                "volume": [0] * len(closes),
+            }
 
     return result
 
@@ -647,11 +770,16 @@ def get_mtm_historical_data(
     activation_mode: str,
 ) -> dict:
     """
-    tokens          – comma-separated 'NSE_2025110409674,NSE_54815'
+    tokens          – comma-separated 'NSE_2025110409674,NSE_54815' and/or
+                       crypto leg tokens like 'C-BTC-81000-110926' (see
+                       _is_crypto_leg_token)
     candle          – ISO timestamp '2025-11-03T11:10:21'
     activation_mode – 'algo-backtest' | 'fast-forward' | 'live'
 
-    Returns OHLCV candles from 09:15 up to (and including) the candle minute.
+    Returns OHLCV candles from day-start up to (and including) the candle
+    minute — 09:15 IST for NSE tokens, 00:00 for crypto legs (Delta trades
+    24/7, so anchoring to NSE's open would silently truncate an
+    earlier-than-09:15 entry — see _fetch_crypto_leg_historical).
     """
     normalized_mode = str(activation_mode or "").strip().lower()
     trade_date, candle_ts = _parse_candle_datetime(candle)
@@ -661,17 +789,29 @@ def get_mtm_historical_data(
     if not token_keys:
         return {}
 
-    # Prefer DB-backed minute history whenever it exists. This keeps the API
-    # stable even when callers omit activation_mode or accidentally send the
-    # wrong mode for backtest / fast-forward execution pages.
-    db_result = _fetch_backtest_historical(db, token_keys, market_open_ts, candle_ts)
-    if db_result:
-        return db_result
+    # Crypto (Delta Exchange) legs never live in option_chain_historical_data —
+    # route them at stock_data.option_chain instead (see _fetch_crypto_leg_historical's
+    # own docstring). Kept separate from the NSE path below since crypto has no
+    # broker-REST fallback and isn't NSE-hours-anchored.
+    crypto_keys = [k for k in token_keys if _is_crypto_leg_token(k)]
+    nse_keys = [k for k in token_keys if k not in crypto_keys]
 
-    if normalized_mode == "algo-backtest":
-        return {}
+    result: dict = {}
+    if crypto_keys:
+        crypto_open_ts = f"{trade_date}T00:00:00"
+        result.update(_fetch_crypto_leg_historical(db, crypto_keys, crypto_open_ts, candle_ts))
 
-    return _fetch_kite_historical(db, token_keys, market_open_ts, candle_ts)
+    if nse_keys:
+        # Prefer DB-backed minute history whenever it exists. This keeps the API
+        # stable even when callers omit activation_mode or accidentally send the
+        # wrong mode for backtest / fast-forward execution pages.
+        db_result = _fetch_backtest_historical(db, nse_keys, market_open_ts, candle_ts)
+        if db_result:
+            result.update(db_result)
+        elif normalized_mode != "algo-backtest":
+            result.update(_fetch_kite_historical(db, nse_keys, market_open_ts, candle_ts))
+
+    return result
 
 
 def get_mtm_historical_data_range(
@@ -702,7 +842,10 @@ def get_mtm_historical_data_range(
     from_ts = _normalize_range_ts(start_dt, is_end=False)
     to_ts = _normalize_range_ts(end_dt, is_end=True)
 
-    option_keys = [k for k in all_keys if k not in _INDEX_NAMES]
+    crypto_leg_keys  = [k for k in all_keys if _is_crypto_leg_token(k)]
+    crypto_spot_keys = [k for k in all_keys if k in _CRYPTO_SPOT_NAMES]
+    _crypto_keys = set(crypto_leg_keys) | set(crypto_spot_keys)
+    option_keys = [k for k in all_keys if k not in _INDEX_NAMES and k not in _crypto_keys]
     index_keys  = [k for k in all_keys if k in _INDEX_NAMES]
 
     result: dict = {}
@@ -710,11 +853,19 @@ def get_mtm_historical_data_range(
         result.update(_fetch_backtest_historical(db, option_keys, from_ts, to_ts))
     if index_keys:
         result.update(_fetch_index_spot_historical(db, index_keys, from_ts, to_ts))
+    if crypto_leg_keys:
+        result.update(_fetch_crypto_leg_historical(db, crypto_leg_keys, from_ts, to_ts))
+    if crypto_spot_keys:
+        result.update(_fetch_crypto_spot_historical(db, crypto_spot_keys, from_ts, to_ts))
 
     missing = [k for k in all_keys if k not in result]
     if missing:
-        missing_option = [k for k in missing if k not in _INDEX_NAMES]
+        missing_option = [k for k in missing if k not in _INDEX_NAMES and k not in _crypto_keys]
         missing_index  = [k for k in missing if k in _INDEX_NAMES]
+        # Crypto legs/spot have no broker-REST fallback here (Delta has no
+        # per-option-leg candle API the way Kite/Dhan do) — a still-missing
+        # crypto key just stays out of the response, same as any other
+        # source finding nothing, rather than erroring.
 
         if missing_option:
             cached = _fetch_leg_cache(db, missing_option, from_ts, to_ts)

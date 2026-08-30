@@ -235,8 +235,19 @@ def get_spot_historical_data(
 
     live / fast-forward → Kite historical_data API (real OHLCV)
     algo-backtest       → DB option_chain_index_spot
+
+    Crypto (BTCUSD/ETHUSD, e.g. Delta Exchange BTC/ETH) never lives in
+    option_chain_index_spot — routed at stock_data.option_chain instead (same
+    source mtm_historical_data.py's leg fetch uses), spanning day-start (Delta
+    trades 24/7, unlike NSE's 09:15 open) → candle timestamp, no Kite fallback
+    (there's no broker-REST equivalent for a crypto underlying here).
     """
     date_part, candle_ts = _parse_candle(candle)
+    ul_key = str(underlying or "").strip().upper()
+    from features.mtm_historical_data import _CRYPTO_SPOT_NAMES, _fetch_crypto_spot_historical
+    if ul_key in _CRYPTO_SPOT_NAMES:
+        day_start = f"{date_part}T00:00:00"
+        return _fetch_crypto_spot_historical(db, [ul_key], day_start, candle_ts)
     market_open = f"{date_part}T09:15:00"
     normalized_mode = str(activation_mode or "").strip().lower()
     return _fetch_spot_range(db, underlying, market_open, candle_ts, kite_fallback=normalized_mode != "algo-backtest")

@@ -59,6 +59,25 @@ def parse_running(status: Any) -> bool:
     return False
 
 
+def is_market_hours_now(
+    open_hhmm: tuple[int, int] = DEFAULT_OPEN_HHMM,
+    close_hhmm: tuple[int, int] = DEFAULT_CLOSE_HHMM,
+) -> bool:
+    """Same weekday+open/close window run_market_hours_scheduler polls on,
+    exposed as a one-shot check — for a boot-time auto-start hook that
+    should NOT bring a market-hours-only service up if the process happens
+    to restart while the market's closed (nights, weekends). The recurring
+    scheduler above still owns bringing it up at the next real 09:10 open;
+    this just stops the "always start unconditionally on boot" hook from
+    fighting that by starting it right back up at 2am."""
+    now = dt.datetime.now()
+    if now.weekday() >= 5:  # Sat/Sun
+        return False
+    open_dt = now.replace(hour=open_hhmm[0], minute=open_hhmm[1], second=0, microsecond=0)
+    close_dt = now.replace(hour=close_hhmm[0], minute=close_hhmm[1], second=0, microsecond=0)
+    return open_dt <= now < close_dt
+
+
 async def run_market_hours_scheduler(
     name: str,
     start_fn: Callable[[], Any],
