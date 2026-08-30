@@ -26,7 +26,7 @@ def _read_int_env(name: str, default: int) -> int:
     except ValueError:
         return default
 
-MONGO_LIVE_DB_CONNECT = False  # True = VPS live DB | False = Local MongoDB
+MONGO_LIVE_DB_CONNECT = True  # True = VPS live DB | False = Local MongoDB
 
 _LIVE_MONGO_URI  = "mongodb://admin:finedgealgo0210@187.53.128.237:27017/?authSource=admin"
 _LOCAL_MONGO_URI = "mongodb://admin:finedgealgo0210@127.0.0.1:27017/?authSource=admin"
