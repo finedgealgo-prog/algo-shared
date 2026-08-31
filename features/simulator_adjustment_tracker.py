@@ -42,7 +42,7 @@ _TERMINAL = {'COMPLETE', 'REJECTED', 'CANCELLED', 'ERROR'}
 
 
 def _now() -> str:
-    return datetime.now(_IST).strftime('%Y-%m-%dT%H:%M:%S')
+    return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
 def _safe_float(v: Any, default: float = 0.0) -> float:

@@ -73,7 +73,7 @@ def _sim_sub_effective_status(sub_doc: Optional[dict]) -> int:
     if sub_doc.get("status") == SIM_SUB_STATUS_CANCELLED:
         return SIM_SUB_STATUS_CANCELLED
     expires_at = sub_doc.get("expires_at")
-    now_str = datetime.now(IST).strftime("%Y-%m-%dT%H:%M:%S")
+    now_str = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     if expires_at and expires_at < now_str:
         return SIM_SUB_STATUS_EXPIRED
     return SIM_SUB_STATUS_ACTIVE

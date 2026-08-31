@@ -114,7 +114,7 @@ def _resolve_plan_for_user(user_id: Any) -> dict:
             is_active = False
         else:
             expires_at = sub_doc.get("expires_at")
-            now_str = datetime.now(IST).strftime("%Y-%m-%dT%H:%M:%S")
+            now_str = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             is_active = not (expires_at and expires_at < now_str)
     plan_id = sub_doc["plan_id"] if (sub_doc and is_active) else "free"
     plan = None
@@ -219,7 +219,7 @@ async def save_chart_state(
         user_id = _get_required_user_id(current_user)
         normalized_page_id = str(body.page_id or "simulator_chart_workspace").strip() or "simulator_chart_workspace"
         normalized_symbol = str(body.symbol or "nifty_50").strip() or "nifty_50"
-        now_str = datetime.now(IST).strftime("%Y-%m-%dT%H:%M:%S")
+        now_str = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         _tv_chart_state_col.update_one(
             {"user_id": user_id, "page_id": normalized_page_id, "symbol": normalized_symbol},
             {
@@ -297,7 +297,7 @@ async def save_chart_alert(
         user_id = _get_required_user_id(current_user)
         normalized_page_id = str(body.page_id or "simulator_chart_workspace").strip() or "simulator_chart_workspace"
         normalized_symbol = str(body.symbol or "nifty_50").strip() or "nifty_50"
-        now_str = datetime.now(IST).strftime("%Y-%m-%dT%H:%M:%S")
+        now_str = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         doc = dict(body.alert)
 
         source_type = str(doc.get("sourceType") or "")

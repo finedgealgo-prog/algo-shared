@@ -47,7 +47,7 @@ CRYPTO_STRATEGY_COLLECTION = "crypto_simulator_strategy"
 
 
 def _now_iso() -> str:
-    return datetime.now(IST).strftime("%Y-%m-%dT%H:%M:%S")
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _ddmmyyyy_to_iso(raw: str) -> str:

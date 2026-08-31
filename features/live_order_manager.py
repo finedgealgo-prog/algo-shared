@@ -42,7 +42,7 @@ import logging
 import os
 import re
 import threading
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -128,7 +128,7 @@ def _resolve_tick_size(broker_type: str) -> float:
 
 
 def _now_iso_millis() -> str:
-    return datetime.now().isoformat(timespec='milliseconds')
+    return datetime.now(timezone.utc).isoformat(timespec='milliseconds')
 
 
 def _read_broker_entry_dispatch_offset_ms(broker_type: str) -> int:
@@ -416,7 +416,7 @@ def _build_simulated_live_order_id(trade_id: str, leg_id: str, side: str) -> str
     trade_part = str(trade_id or '').strip() or 'trade'
     leg_part = str(leg_id or '').strip() or 'leg'
     side_part = str(side or 'entry').strip() or 'entry'
-    now_part = datetime.now().strftime('%Y%m%d%H%M%S')
+    now_part = datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')
     return f'sim-{side_part}-{trade_part}-{leg_part}-{now_part}'
 
 
@@ -673,7 +673,7 @@ def _save_broker_order(
 ) -> None:
     """Insert a new row into broker_orders when an order is placed."""
     try:
-        now = datetime.now().strftime('%Y-%m-%dT%H:%M:%S')
+        now = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
         now_ms = _now_iso_millis()
         trade_id   = str(trade.get('_id') or '').strip()
         broker_id  = str(trade.get('broker') or '').strip()
@@ -721,7 +721,7 @@ def _update_broker_order_status(
 ) -> None:
     """Update status in broker_orders collection only."""
     try:
-        now = datetime.now().strftime('%Y-%m-%dT%H:%M:%S')
+        now = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
         set_fields: dict = {
             'status':     status,
             'updated_at': now,
@@ -949,7 +949,7 @@ def modify_broker_sl_order(db, trade_id: str, leg_id: str, new_sl: float) -> Non
             tradingsymbol=_tsym,
             quantity=_qty,
         )
-        now_ts = datetime.now().strftime('%Y-%m-%dT%H:%M:%S')
+        now_ts = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
         # print(
             # f'[BROKER SL MODIFY SUCCESS] trade={trade_id} leg={leg_id} '
             # f'order={sl_order_id} response={modify_response} '
@@ -1088,7 +1088,7 @@ def _sync_leg_feature_entry_price(
     so UI display and trail SL logic use the correct fill price, not the original limit_price.
     Updates active/pending rows, while leaving disabled/triggered rows untouched.
     """
-    now_ts = datetime.now().strftime('%Y-%m-%dT%H:%M:%S')
+    now_ts = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
     col    = db._db['algo_leg_feature_status']
     query  = {
         'trade_id': trade_id,
@@ -1168,7 +1168,7 @@ def _sync_leg_entry_feature_from_positions_history(
     if entry_price <= 0:
         return 0.0
 
-    now_ts = datetime.now().strftime('%Y-%m-%dT%H:%M:%S')
+    now_ts = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
     db._db['algo_leg_feature_status'].update_many(
         {'trade_id': trade_id, 'leg_id': leg_id, 'feature': 'leg_entry'},
         {'$set': {'entry_price': entry_price, 'updated_at': now_ts}},
@@ -1216,7 +1216,7 @@ def _confirm_and_sync_fill_price(
     """
     hist_col   = db._db['algo_trade_positions_history']
     trades_col = db._db['algo_trades']
-    now_ts     = datetime.now().strftime('%Y-%m-%dT%H:%M:%S')
+    now_ts     = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
     doc = hist_col.find_one(
         {'entry_trade.order_id': order_id},
@@ -1367,7 +1367,7 @@ def _place_initial_protection_orders(
             is_sell=is_sell,
             sl_price=sl_price,
             tp_price=tp_price,
-            now=datetime.now().strftime('%Y-%m-%dT%H:%M:%S'),
+            now=datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
         )
     except Exception as _rfr_exc:
         log.warning('[FEATURE REFRESH] trade=%s leg=%s: %s', trade_id, leg_id, _rfr_exc)
@@ -1546,7 +1546,7 @@ def _sync_live_exit_fill(
         keep_reason=exit_reason,
         cancel_reason=f'exit_fill:{exit_reason}',
     )
-    now_ts = datetime.now().strftime('%Y-%m-%dT%H:%M:%S')
+    now_ts = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
     try:
         from features.live_monitor_service import _live_safe_close_leg_in_db
         _live_safe_close_leg_in_db(db, trade_id, 0, fill_price, exit_reason, now_ts, leg_id=leg_id)
@@ -1608,7 +1608,7 @@ def process_broker_order_update(
 
     Returns True if algo DB was updated, False if order not found / already processed.
     """
-    now_ts = datetime.now().strftime('%Y-%m-%dT%H:%M:%S')
+    now_ts = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
     if status in (_ORDER_STATUS_COMPLETE, _ORDER_STATUS_REJECTED, _ORDER_STATUS_CANCELLED):
         # Entry orders: only deregister when fill confirmed (fill_price > 0).
@@ -2780,7 +2780,7 @@ def poll_pending_order_fills(db) -> int:
         return 0
     updated = 0
     try:
-        now_ts = datetime.now().strftime('%Y-%m-%dT%H:%M:%S')
+        now_ts = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
         trades_col = db._db['algo_trades']
         pending_legs = _iter_pending_live_entry_orders(db)
 
@@ -2895,7 +2895,14 @@ def poll_pending_order_fills(db) -> int:
                     continue
                 try:
                     placed_dt = datetime.fromisoformat(placed_at)
-                    total_elapsed = (datetime.now() - placed_dt).total_seconds()
+                    # order_placed_at may still be an old naive string from
+                    # before this field's writer was migrated to explicit UTC
+                    # (production's system clock is already UTC, so a naive
+                    # old value is UTC-valued, just unmarked) — treat it as
+                    # UTC rather than crashing on a naive-vs-aware subtract.
+                    if placed_dt.tzinfo is None:
+                        placed_dt = placed_dt.replace(tzinfo=timezone.utc)
+                    total_elapsed = (datetime.now(timezone.utc) - placed_dt).total_seconds()
 
                     if convert_after > 0 and total_elapsed >= convert_after:
                         # Final retry — convert_after timeout exceeded
@@ -2912,7 +2919,9 @@ def poll_pending_order_fills(db) -> int:
                                 entry_trade.get('last_modified_at') or placed_at
                             ).strip()
                             last_mod_dt      = datetime.fromisoformat(last_mod)
-                            elapsed_since_mod = (datetime.now() - last_mod_dt).total_seconds()
+                            if last_mod_dt.tzinfo is None:
+                                last_mod_dt = last_mod_dt.replace(tzinfo=timezone.utc)
+                            elapsed_since_mod = (datetime.now(timezone.utc) - last_mod_dt).total_seconds()
                             if elapsed_since_mod >= mod_freq:
                                 kite = get_broker_for_trade(db, trade)
                                 if kite:
@@ -2994,7 +3003,7 @@ def poll_pending_order_fills(db) -> int:
                         )
                         _handle_leg_exit_failure(
                             db, _c_trade, _c_leg, _c_leg_cfg, _exit_reason,
-                            datetime.now().strftime('%Y-%m-%dT%H:%M:%S'),
+                            datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
                             symbol=_c_symbol, qty=_c_qty, exit_price=_c_exit_price,
                         )
                 except Exception as _esc_exc:
@@ -3074,7 +3083,7 @@ def live_manual_square_off_trade(db, trade: dict) -> dict:
     if not trade_id:
         return {}
 
-    now_ts   = datetime.now().strftime('%Y-%m-%dT%H:%M:%S')
+    now_ts   = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
     hist_col = db._db['algo_trade_positions_history']
     broker   = get_broker_for_trade(db, trade)
 

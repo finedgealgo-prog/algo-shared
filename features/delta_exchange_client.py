@@ -603,8 +603,10 @@ def fetch_delta_closed_positions_today(db) -> list[dict]:
     if not creds or not creds.get("api_key") or not creds.get("api_secret"):
         return []
 
-    today_start_ist = datetime.now(IST).replace(hour=0, minute=0, second=0, microsecond=0)
-    start_time_us = int(today_start_ist.astimezone(timezone.utc).timestamp() * 1_000_000)
+    # Crypto has no NSE-style session — plain UTC calendar day, not IST (see
+    # the UTC-standardization plan's crypto convention).
+    today_start_utc = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    start_time_us = int(today_start_utc.timestamp() * 1_000_000)
     try:
         fills = _fetch_delta_fills_since(creds["api_key"], creds["api_secret"], start_time_us)
     except Exception as exc:

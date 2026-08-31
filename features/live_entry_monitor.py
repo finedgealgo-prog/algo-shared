@@ -80,9 +80,25 @@ def _now_ist_hhmm() -> str:
     return _now_ist_ts()[11:16]
 
 
-def _now_ist_seconds() -> int:
-    """Current IST time as total seconds since midnight."""
-    ts = _now_ist_ts()
+# entry_time/exit_time are now sent (and gated) as true UTC — see
+# PortfolioActivation.tsx's istWallClockToUtcIso. trade_date and the
+# option_chain_index_spot fallback lookup in _get_spot_price() intentionally
+# keep using _now_ist_ts() above: trade_date is the NSE calendar trading day
+# (IST midnight boundary), and that collection's own timestamp field is still
+# on the legacy IST convention — only the entry-time gate itself moves to UTC.
+def _now_utc_ts() -> str:
+    """Current UTC as ISO string: 'YYYY-MM-DDTHH:MM:SS'."""
+    return _now_utc().strftime('%Y-%m-%dT%H:%M:%S')
+
+
+def _now_utc_hhmm() -> str:
+    """Current UTC as 'HH:MM'."""
+    return _now_utc_ts()[11:16]
+
+
+def _now_utc_seconds() -> int:
+    """Current UTC time as total seconds since midnight."""
+    ts = _now_utc_ts()
     h, m, s = int(ts[11:13]), int(ts[14:16]), int(ts[17:19])
     return h * 3600 + m * 60 + s
 
@@ -265,7 +281,6 @@ class LiveEntryMonitor:
           - Trigger entry when entry_time <= now
         """
         now_ts     = _now_ist_ts()
-        now_sec    = _now_ist_seconds()
         now_hhmm   = now_ts[11:16]
         trade_date = now_ts[:10]
 
@@ -284,9 +299,15 @@ class LiveEntryMonitor:
                 )
             return
 
+        # entry_time is now stored as true UTC (frontend sends it converted) —
+        # the gate comparison inside _process_trade needs UTC "now", separate
+        # from the IST now_ts/trade_date used above for bucketing/chain lookups.
+        now_utc_hhmm = _now_utc_hhmm()
+        now_utc_sec  = _now_utc_seconds()
+
         for trade in trades:
             try:
-                self._process_trade(trade, trade_date, now_ts, now_sec, now_hhmm)
+                self._process_trade(trade, trade_date, now_ts, now_utc_sec, now_utc_hhmm)
             except Exception as exc:
                 trade_id = str(trade.get('_id') or '')
                 log.exception('[LiveEntryMonitor] trade=%s error: %s', trade_id, exc)

@@ -968,12 +968,10 @@ class LiveMonitorService:
 
     @staticmethod
     def _now_iso() -> str:
-        now = datetime.now(timezone.utc).replace(tzinfo=None)
-        total_minutes = now.hour * 60 + now.minute + 330
-        extra_days    = total_minutes // 1440
-        from datetime import timedelta
-        base = now + timedelta(hours=5, minutes=30)
-        return base.strftime('%Y-%m-%dT%H:%M:%SZ')
+        # Was shifting by +5:30 (IST) while still appending 'Z' (UTC marker)
+        # — actively mislabeled, not just naive/ambiguous: the stored value
+        # was IST wall-clock dressed up as if it were true UTC. True UTC only.
+        return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
     @staticmethod
     def _now_ist_str() -> str:

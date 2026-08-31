@@ -33,6 +33,7 @@ from pymongo import DESCENDING
 from pymongo.errors import DuplicateKeyError
 
 from features.mongo_data import MongoData
+from features.nse_market_hours import nse_trade_date
 from features import auth as app_auth
 from features.broker_accounts import DEFAULT_APP_USER_ID
 import builtins as _builtins_exec
@@ -192,15 +193,6 @@ def _now_utc() -> datetime:
 
 def _now_iso() -> str:
     return _now_utc().strftime('%Y-%m-%dT%H:%M:%SZ')
-
-
-def _now_ist_str() -> str:
-    """Return current IST time as HH:MM for comparing with entry_time / exit_time."""
-    # IST = UTC + 5:30
-    now = _now_utc()
-    total_minutes = now.hour * 60 + now.minute + 330  # +330 for IST offset
-    total_minutes %= 1440
-    return f"{total_minutes // 60:02d}:{total_minutes % 60:02d}"
 
 
 def _today_ist() -> str:
@@ -1404,7 +1396,7 @@ def _dispatch_live_exit_order_sync(
                 trade_id, leg_id, exit_reason, (exit_order or {}).get('error') or 'live_order_failed',
             )
             _handle_leg_exit_failure(
-                db, trade, leg, leg_cfg, exit_reason, datetime.now().strftime('%Y-%m-%dT%H:%M:%S'),
+                db, trade, leg, leg_cfg, exit_reason, datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
                 symbol=symbol, qty=quantity, exit_price=exit_price,
             )
     except Exception as exc:
@@ -1424,7 +1416,7 @@ def _dispatch_live_exit_order_sync(
         )
         try:
             _handle_leg_exit_failure(
-                db, trade, leg, leg_cfg, exit_reason, datetime.now().strftime('%Y-%m-%dT%H:%M:%S'),
+                db, trade, leg, leg_cfg, exit_reason, datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
                 symbol=symbol, qty=quantity, exit_price=exit_price,
             )
         except Exception as _esc_exc:
@@ -1608,7 +1600,16 @@ def _build_trade_query(
     query: dict[str, Any] = {'trade_status': 1}
     normalized_date = str(trade_date or '').strip()
     if normalized_date:
-        query['creation_ts'] = {'$regex': f'^{re.escape(normalized_date)}'}
+        # Crypto trades 24/7 with no NSE-style daily reset — a crypto position
+        # opened yesterday (e.g. an overnight entry->exit window spanning
+        # midnight) must still be found by today's tick/monitor queries, so
+        # it's exempted from the creation_ts-matches-today filter entirely
+        # instead of silently dropping out of every query once the calendar
+        # date rolls over (which would stop its SL/TP/exit checks).
+        query['$or'] = [
+            {'creation_ts': {'$regex': f'^{re.escape(normalized_date)}'}},
+            _crypto_ticker_query_clause(),
+        ]
     if activation_mode:
         query['activation_mode'] = str(activation_mode).strip()
     normalized_statuses = [str(status or '').strip() for status in (statuses or []) if str(status or '').strip()]
@@ -2007,7 +2008,7 @@ def acquire_exit_time_squareoff_lock(db: MongoData, trade_id: str, now_ts: str) 
     if not normalized_trade_id:
         return False
     try:
-        cutoff_dt = datetime.strptime(now_ts, '%Y-%m-%dT%H:%M:%S') - timedelta(seconds=EXIT_TIME_SQUAREOFF_LOCK_TTL_SECONDS)
+        cutoff_dt = datetime.strptime(now_ts.rstrip('Z'), '%Y-%m-%dT%H:%M:%S') - timedelta(seconds=EXIT_TIME_SQUAREOFF_LOCK_TTL_SECONDS)
         cutoff = cutoff_dt.strftime('%Y-%m-%dT%H:%M:%S')
     except ValueError:
         cutoff = ''
@@ -3671,7 +3672,12 @@ def _queue_live_broker_pending_momentum_entry(
         forced_limit_price   = _round_to_tick(target_price)
         forced_trigger_price = 0.0
     actual_quantity = lot_config_value * lot_size
-    exchange_ts = now_ts.replace('T', ' ')[:19] if 'T' in now_ts else now_ts[:19]
+    # Was replacing 'T' with a space here — no reason to, and it made
+    # entry_trade/exit_trade's timestamps (space-separated) disagree with
+    # every sibling field on the same document (momentum_*, creation_ts,
+    # created_at — all 'T'-separated). now_ts is already true UTC with a
+    # 'Z' marker; keep it as-is.
+    exchange_ts = now_ts if now_ts.endswith('Z') else now_ts + 'Z'
 
     try:
         from features.live_order_manager import place_live_entry_order
@@ -4712,7 +4718,12 @@ def _process_momentum_pending_feature_legs(
         except Exception:
             pass
 
-        exchange_ts = now_ts.replace('T', ' ')[:19] if 'T' in now_ts else now_ts[:19]
+        # Was replacing 'T' with a space here — no reason to, and it made
+        # entry_trade/exit_trade's timestamps (space-separated) disagree with
+        # every sibling field on the same document (momentum_*, creation_ts,
+        # created_at — all 'T'-separated), which is what actually prompted
+        # this fix. now_ts is already true UTC with a 'Z' marker; keep it as-is.
+        exchange_ts = now_ts if now_ts.endswith('Z') else now_ts + 'Z'
         entry_trade_payload = {
             'trigger_timestamp': exchange_ts,
             'trigger_price': entry_price,
@@ -5860,7 +5871,10 @@ def _try_enter_pending_leg(db: MongoData, trade: dict, leg: dict,
     actual_quantity = lot_config_value
 
     trade_date_str = str(trade_date or '')
-    exchange_ts = now_ts.replace('T', ' ')[:19] if 'T' in now_ts else now_ts[:19]
+    # Was replacing 'T' with a space here — no reason to, see the sibling
+    # fix earlier in this file for the full rationale. now_ts is already
+    # true UTC with a 'Z' marker; keep it as-is.
+    exchange_ts = now_ts if now_ts.endswith('Z') else now_ts + 'Z'
 
     # entry_iv: from live chain (fast-forward/live) or historical chain doc (backtest)
     _chain_iv = _safe_float(mode_entry_payload.get('chain_iv')) or _safe_float((resolved_chain_doc or {}).get('iv')) or None
@@ -6174,7 +6188,10 @@ def apply_resolved_live_entries(
             history_leg_ids.add(str(history_doc.get('leg_id') or ''))
     except Exception:
         pass
-    exchange_ts = now_ts.replace('T', ' ')[:19] if 'T' in now_ts else now_ts[:19]
+    # Was replacing 'T' with a space here — no reason to, see the sibling
+    # fix earlier in this file for the full rationale. now_ts is already
+    # true UTC with a 'Z' marker; keep it as-is.
+    exchange_ts = now_ts if now_ts.endswith('Z') else now_ts + 'Z'
     applied_entries: list[dict] = []
 
     for leg_id, leg_cfg in all_leg_configs.items():
@@ -7663,8 +7680,11 @@ def _previous_session_close(col, underlying: str, today: str) -> float:
         # previous_close (24121.19 instead of the genuine 24052.05, which only
         # arrived late at 15:49:59 and got caught by the any_doc fallback below
         # — but only once this window stopped falsely matching first.
+        # option_chain_index_spot.timestamp is stored as true UTC (see the
+        # UTC-standardization plan) — this window is NSE close (15:30 IST)
+        # +/- the same buffer, in UTC: 15:20-15:35 IST = 09:50-10:05 UTC.
         close_doc = col.find_one(
-            {'underlying': underlying, 'timestamp': {'$gte': f'{day_str}T15:20:00', '$lte': f'{day_str}T15:35:00'}},
+            {'underlying': underlying, 'timestamp': {'$gte': f'{day_str}T09:50:00Z', '$lte': f'{day_str}T10:05:00Z'}},
             sort=[('timestamp', -1)],
         )
         if close_doc:
@@ -7685,7 +7705,7 @@ def _previous_session_close(col, underlying: str, today: str) -> float:
         if dhan_close > 0:
             return dhan_close
         any_doc = col.find_one(
-            {'underlying': underlying, 'timestamp': {'$gte': day_str, '$lt': f'{day_str}T23:59:59'}},
+            {'underlying': underlying, 'timestamp': {'$gte': day_str, '$lt': f'{day_str}T23:59:59Z'}},
             sort=[('timestamp', -1)],
         )
         if any_doc:
@@ -7820,7 +7840,7 @@ def _get_dhan_scrip_master_rows() -> list[dict]:
     services that happen to have their own api.py).
     """
     import io as _io, csv as _csv, requests as _req
-    today_str = datetime.now().strftime("%Y-%m-%d")
+    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     if _DHAN_SCRIP_MASTER_CACHE.get("rows") and _DHAN_SCRIP_MASTER_CACHE.get("date") == today_str:
         return _DHAN_SCRIP_MASTER_CACHE["rows"]
 
@@ -8017,7 +8037,7 @@ def _fetch_dhan_index_quotes(db: MongoData, underlyings: set[str]) -> dict[str, 
 
     raw_db = db._db if hasattr(db, '_db') else db
     col = raw_db['option_chain_index_spot']
-    today = datetime.now().strftime('%Y-%m-%d')
+    today = nse_trade_date()
     # On a non-trading day (weekend/holiday) this resolves back to the last real
     # session (e.g. Friday) — both "what counts as the current price" and "what's
     # the previous close to compare it against" anchor off that day instead of
@@ -8166,7 +8186,7 @@ def _fetch_dhan_index_quotes(db: MongoData, underlyings: set[str]) -> dict[str, 
         if underlying in quotes:
             continue
         session_doc = col.find_one(
-            {'underlying': underlying, 'timestamp': {'$gte': session_day, '$lt': f'{session_day}T23:59:59'}},
+            {'underlying': underlying, 'timestamp': {'$gte': session_day, '$lt': f'{session_day}T23:59:59Z'}},
             sort=[('timestamp', -1)],
         ) or {}
         spot_price = _safe_float(session_doc.get('spot_price'))
@@ -8775,7 +8795,7 @@ def _fetch_dhan_broker_option_positions(
             'quantity': quantity,
             'exited': False,
             'realized_pnl': 0.0,
-            'timestamp': datetime.now().strftime('%Y-%m-%dT%H:%M:%S'),
+            'timestamp': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
             'symbol': symbol,
             'token': dhan_token,
             'source': f'{source}_positions',
@@ -9038,7 +9058,7 @@ def _fetch_dhan_broker_option_positions(
             'sell_qty': sell_qty,
             'buy_avg_price': buy_avg,
             'sell_avg_price': sell_avg,
-            'timestamp': datetime.now().strftime('%Y-%m-%dT%H:%M:%S'),
+            'timestamp': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
             'symbol': symbol,
             'token': token,
             'source': 'dhan_positions',
@@ -9097,7 +9117,7 @@ def _fetch_dhan_broker_option_positions(
         spot_price = _safe_float(spot_ltp_by_underlying.get(u))
         prev_close = 0.0
         try:
-            today_str = datetime.now().strftime('%Y-%m-%d')
+            today_str = nse_trade_date()
             session_day = _latest_trading_day(raw_db, today_str)
             prev_close = _previous_session_close(raw_db['option_chain_index_spot'], u, session_day)
         except Exception as exc:
@@ -9146,7 +9166,7 @@ def _fetch_dhan_broker_option_positions(
         if stale_ids:
             triggers_col.update_many(
                 {'_id': {'$in': stale_ids}},
-                {'$set': {'status': 'stale', 'updated_at': datetime.now().strftime('%Y-%m-%dT%H:%M:%S')}},
+                {'$set': {'status': 'stale', 'updated_at': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}},
             )
     except Exception as exc:
         log.debug('paper trade trigger drift-check error: %s', exc)
@@ -9186,7 +9206,7 @@ def _fetch_dhan_broker_option_positions(
         if stale_portfolio_ids:
             portfolio_col.update_many(
                 {'_id': {'$in': stale_portfolio_ids}},
-                {'$set': {'status': 'stale', 'updated_at': datetime.now().strftime('%Y-%m-%dT%H:%M:%S')}},
+                {'$set': {'status': 'stale', 'updated_at': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}},
             )
     except Exception as exc:
         log.debug('paper trade portfolio trigger drift-check error: %s', exc)
@@ -9224,7 +9244,7 @@ def _build_strategy_spot_subscribe_tokens(
     activation_mode: str | None = None,
 ) -> list[dict]:
     index_spot_col = db._db['option_chain_index_spot']
-    snapshot_ts = f'{str(trade_date or "").strip()} 23:59:59.999999'
+    snapshot_ts = f'{str(trade_date or "").strip()} 23:59:59.999999Z'
     token_map: dict[str, dict] = {}
     for record in (records or []):
         underlying = str(
@@ -9300,7 +9320,7 @@ def _build_subscribed_token_market_data(
     token_data_map: dict[str, dict] = {}
     if db and strategy_spot_tokens:
         index_spot_col = db._db['option_chain_index_spot']
-        snapshot_ts = f'{str(trade_date or "").strip()} 23:59:59.999999'
+        snapshot_ts = f'{str(trade_date or "").strip()} 23:59:59.999999Z'
         for item in strategy_spot_tokens:
             token = str(item.get('token') or '').strip()
             underlying = str(item.get('underlying') or '').strip().upper()
@@ -9572,7 +9592,7 @@ def _build_active_contracts_from_records(
     if active_underlyings and db:
         index_spot_col = db._db['option_chain_index_spot']
         # ISO format required — collection stores timestamps as "2025-11-03T15:29:00"
-        snapshot_ts = f'{str(trade_date or "").strip()}T23:59:59' if trade_date else ''
+        snapshot_ts = f'{str(trade_date or "").strip()}T23:59:59Z' if trade_date else ''
         spot_token_set: set[str] = set()
         for underlying in sorted(active_underlyings):
             try:
@@ -9647,7 +9667,7 @@ def _build_default_spot_contracts(
         return []
 
     index_spot_col = db._db['option_chain_index_spot']
-    snapshot_ts = f'{str(trade_date or "").strip()}T23:59:59' if trade_date else ''
+    snapshot_ts = f'{str(trade_date or "").strip()}T23:59:59Z' if trade_date else ''
     default_underlyings = ['NIFTY', 'BANKNIFTY', 'FINNIFTY', 'SENSEX', 'MIDCPNIFTY']
     contracts: list[dict] = []
     seen_tokens: set[str] = set()
@@ -11420,8 +11440,12 @@ def _backtest_minute_tick(
         all_leg_configs = _resolve_trade_leg_configs(trade)
 
         raw_exit_time  = str(trade.get('exit_time') or '')
-        exit_time_hhmm = raw_exit_time[11:16] if len(raw_exit_time) >= 16 else raw_exit_time[:5]
-        past_exit = bool(exit_time_hhmm and now_time and now_time >= exit_time_hhmm)
+        # _entry_time_reached is really "has this threshold been reached" —
+        # NSE HH:MM-only vs crypto full date+time — the same comparison
+        # direction works for exit_time as for entry_time, so reuse it here
+        # instead of the old NSE-only HH:MM compare (which silently mis-gated
+        # crypto's midnight-spanning exit window).
+        past_exit = bool(raw_exit_time) and _entry_time_reached(raw_exit_time, now_ts, underlying)
 
         # Dict legs (pending / not yet synced to history)
         legs = [leg for leg in (trade.get('legs') or []) if isinstance(leg, dict)]
@@ -12044,7 +12068,11 @@ def _live_minute_tick(db: MongoData, trade_date: str) -> dict:
     algo_trades_col = db._db['algo_trades']
     chain_col = db._db[OPTION_CHAIN_COLLECTION]
     now_ts = _now_iso()
-    now_time = _now_ist_str()   # HH:MM for comparing with entry/exit times
+    # entry_time/exit_time are now stored as true UTC (frontend converts
+    # IST market-hour clock time before sending) — reuse now_ts's own UTC
+    # HH:MM instead of the old _now_ist_str(), which would otherwise compare
+    # IST "now" against a UTC exit_time and fire ~5:30h off.
+    now_time = now_ts[11:16]
 
     trade_query = _build_trade_query(
         trade_date,
@@ -12072,7 +12100,12 @@ def _live_minute_tick(db: MongoData, trade_date: str) -> dict:
         entry_time_hhmm = raw_entry_time[11:16] if len(raw_entry_time) >= 16 else raw_entry_time[:5]
         exit_time_hhmm = raw_exit_time[11:16] if len(raw_exit_time) >= 16 else raw_exit_time[:5]
 
-        past_exit = bool(exit_time_hhmm and now_time >= exit_time_hhmm)
+        # _entry_time_reached is really "has this threshold been reached" —
+        # NSE HH:MM-only vs crypto full date+time — same comparison direction
+        # works for exit_time as for entry_time, so reuse it here instead of
+        # the old NSE-only HH:MM compare (which silently mis-gated crypto's
+        # midnight-spanning exit window — see that function's docstring).
+        past_exit = bool(raw_exit_time) and _entry_time_reached(raw_exit_time, now_ts, underlying)
         before_entry = not _entry_time_reached(raw_entry_time, now_ts, underlying)
 
         # ── Live exit_time: cancel pending orders + broker exit — same as manual squareoff ──
@@ -14557,16 +14590,18 @@ async def execute_orders_socket(
                     # )
                     # Use listen_timestamp sent by frontend (latestListenTimestamp = backtest time)
                     exit_timestamp = str((parsed_message or {}).get('listen_timestamp') or '').strip()
-                    # Normalize to "YYYY-MM-DD HH:MM:SS" format if needed
-                    if exit_timestamp:
-                        exit_timestamp = exit_timestamp.replace('T', ' ').rstrip('Z')
+                    # Was normalizing to "YYYY-MM-DD HH:MM:SS" (space-separated,
+                    # Z stripped entirely) here — that disagreed with every
+                    # other timestamp field on the same document and silently
+                    # discarded the UTC marker outright. listen_timestamp is
+                    # already true UTC with a 'Z' marker; keep it as-is.
                     # Derive sq_trade_date from exit_timestamp or fall back via LISTENING_TIME_STATE
                     sq_trade_date = exit_timestamp[:10] if len(exit_timestamp) >= 10 else ''
                     if not exit_timestamp:
                         for _k, _v in LISTENING_TIME_STATE.items():
                             _ts = str(_v.get('listen_timestamp') or '').strip()
                             if _ts:
-                                exit_timestamp = _ts.replace('T', ' ').rstrip('Z')
+                                exit_timestamp = _ts
                                 sq_trade_date = exit_timestamp[:10]
                                 break
                     if not exit_timestamp:
@@ -14808,7 +14843,7 @@ async def update_socket(
             await websocket.send_text(message)
 
     def _build_live_tick_ltp_payload(tick_payload: dict) -> dict:
-        timestamp = str(tick_payload.get('timestamp') or datetime.now().strftime('%Y-%m-%dT%H:%M:%S.%f')[:-3])
+        timestamp = str(tick_payload.get('timestamp') or datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.%f')[:-3] + 'Z')
         listen_time = timestamp[11:19] if len(timestamp) >= 19 else timestamp[11:16]
         changed_ltp_map = tick_payload.get('changed_ltp_map') if isinstance(tick_payload.get('changed_ltp_map'), dict) else {}
         full_ltp_map = tick_payload.get('ltp_map') if isinstance(tick_payload.get('ltp_map'), dict) else {}
@@ -15212,7 +15247,7 @@ async def update_socket(
                         {
                             'trade_date': trade_date,
                             'listen_time': current_listen_hhmm,
-                            'listen_timestamp': datetime.now().strftime('%Y-%m-%dT%H:%M:%S'),
+                            'listen_timestamp': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
                             'source': 'dhan_positions',
                             'ltp': [
                                 {
@@ -15343,8 +15378,12 @@ async def update_socket(
                         try:
                             from features.live_monitor_socket import _get_active_ticker_manager, _SPOT_TOKEN_BY_UNDERLYING
                             _live_tm = _get_active_ticker_manager()
-                            _ist = timezone(timedelta(hours=5, minutes=30))
-                            _now_ts = datetime.now(_ist).strftime('%Y-%m-%dT%H:%M:%S')
+                            # UTC — must match the primary tick path's listen_time
+                            # convention (kite_ticker.py/dhan_ticker.py's now_ts[11:16],
+                            # both UTC), or this fallback branch alone would compute
+                            # listen_time 5:30h off from every other path feeding the
+                            # same entry/exit-time comparison.
+                            _now_ts = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
                             _listen_hhmm = _now_ts[11:16]
                             _spot_token_set = set(_SPOT_TOKEN_BY_UNDERLYING.values())
                             _spot_ltp = [

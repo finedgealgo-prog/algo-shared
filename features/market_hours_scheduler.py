@@ -8,9 +8,10 @@ close" for one of its own start()/stop() functions calls
 its own `@app.on_event("startup")` hook — the same pattern each of these
 services already uses for its own auto-start-on-boot hook.
 
-Weekday-only (Mon-Fri, server's local clock — every affected service already
-assumes IST elsewhere, e.g. shared/features/alert_checker.py's MARKET_OPEN_
-MINUTES). NSE trading holidays are NOT special-cased: a holiday just means
+Weekday-only (Mon-Fri, IST — NSE's own trading-hours timezone, computed
+explicitly from a UTC instant via features.nse_market_hours regardless of
+this process's system clock; see that module's docstring for why). NSE
+trading holidays are NOT special-cased: a holiday just means
 the 09:10 auto-start comes up into a quiet market, same as manually starting
 it would on a holiday. The existing manual start/stop endpoints on every
 service remain a normal override at any time — this loop only ever fires
@@ -24,7 +25,10 @@ import datetime as dt
 import inspect
 import logging
 import os
+from datetime import timezone
 from typing import Any, Callable
+
+from features.nse_market_hours import IST as _IST, is_nse_market_hours
 
 log = logging.getLogger(__name__)
 
@@ -70,12 +74,7 @@ def is_market_hours_now(
     scheduler above still owns bringing it up at the next real 09:10 open;
     this just stops the "always start unconditionally on boot" hook from
     fighting that by starting it right back up at 2am."""
-    now = dt.datetime.now()
-    if now.weekday() >= 5:  # Sat/Sun
-        return False
-    open_dt = now.replace(hour=open_hhmm[0], minute=open_hhmm[1], second=0, microsecond=0)
-    close_dt = now.replace(hour=close_hhmm[0], minute=close_hhmm[1], second=0, microsecond=0)
-    return open_dt <= now < close_dt
+    return is_nse_market_hours(open_hhmm=open_hhmm, close_hhmm=close_hhmm)
 
 
 async def run_market_hours_scheduler(
@@ -105,7 +104,11 @@ async def run_market_hours_scheduler(
 
     while True:
         try:
-            now = dt.datetime.now()
+            # IST wall-clock, derived from an explicit UTC instant — not the
+            # process's own system clock — so this loop behaves identically
+            # whether it's running on a UTC-clock prod box or an IST-clock
+            # dev box. See features.nse_market_hours.
+            now = dt.datetime.now(timezone.utc).astimezone(_IST)
             today = now.date()
             if now.weekday() < 5:  # Mon=0 .. Fri=4
                 open_dt = now.replace(hour=open_hhmm[0], minute=open_hhmm[1], second=0, microsecond=0)

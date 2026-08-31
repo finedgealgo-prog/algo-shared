@@ -346,7 +346,7 @@ def _pre_resolve_tick(db: MongoData, store: FireBucketStore, tracker: _ResolvedT
 
 def _batch_persist_fired(db: MongoData, second: str, fired: list[OrderPayload]) -> None:
     docs = []
-    now_iso = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     for p in fired:
         req = p.request or {}
         docs.append({

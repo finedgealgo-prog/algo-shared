@@ -909,7 +909,12 @@ async def _async_process_momentum_pending_feature_legs_ff(
         except Exception:
             pass
 
-        exchange_ts = now_ts.replace('T', ' ')[:19] if 'T' in now_ts else now_ts[:19]
+        # Was replacing 'T' with a space here — no reason to, and it made
+        # entry_trade's timestamps (space-separated) disagree with every
+        # sibling field on the same document (momentum_*, creation_ts,
+        # created_at — all 'T'-separated). now_ts is already true UTC with a
+        # 'Z' marker; keep it as-is.
+        exchange_ts = now_ts if now_ts.endswith('Z') else now_ts + 'Z'
         entry_trade_payload = {
             'trigger_timestamp': exchange_ts, 'trigger_price': entry_price,
             'underlying_trigger_price': spot_price, 'price': entry_price, 'quantity': actual_quantity,

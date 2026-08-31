@@ -23,7 +23,7 @@ it at 07:31 IST (02:01 UTC — the box runs Etc/UTC) against algo-trade on
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 
 import pyotp
 import requests
@@ -58,7 +58,7 @@ def refresh_dhan_token_via_totp() -> dict:
     from features.dhan_broker_ws import save_credentials_to_db  # type: ignore
     from features.broker_gateway import reset_broker_cache  # type: ignore
 
-    login_time = datetime.now().isoformat()
+    login_time = datetime.now(timezone.utc).isoformat()
     mirrored = 0
     db = MongoData()
     try:

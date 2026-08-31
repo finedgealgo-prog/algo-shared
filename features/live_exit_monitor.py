@@ -42,7 +42,7 @@ import asyncio
 import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 
 from features.debug_flags import runtime_print
 
@@ -62,9 +62,14 @@ def _now_utc() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def _now_ist_ts() -> str:
-    """Current IST as ISO string: 'YYYY-MM-DDTHH:MM:SS'."""
-    return (_now_utc() + timedelta(hours=5, minutes=30)).strftime('%Y-%m-%dT%H:%M:%S')
+def _now_utc_ts() -> str:
+    """Current UTC as ISO string: 'YYYY-MM-DDTHH:MM:SS' — exit_time is now
+    stored as true UTC (see PortfolioActivation.tsx's istWallClockToUtcIso),
+    so the exit-time gate below compares against true UTC 'now' too. Unlike
+    live_entry_monitor.py, nothing else in this file needs the old IST value
+    (the squareoff lock and exit_timestamp are self-referential/TTL-based,
+    not compared against any still-IST-denominated stored field)."""
+    return _now_utc().strftime('%Y-%m-%dT%H:%M:%S')
 
 
 def _extract_exit_hhmm(raw: str) -> str:
@@ -154,7 +159,7 @@ class LiveExitMonitor:
     # ── Core: check every strategy every second ───────────────────────────────
 
     def _check_all_strategies(self) -> None:
-        now_ts   = _now_ist_ts()
+        now_ts   = _now_utc_ts()
         now_hhmm = now_ts[11:16]
 
         cache_age = time.monotonic() - self._cache_loaded_at
@@ -173,16 +178,30 @@ class LiveExitMonitor:
 
     def _process_trade(self, trade: dict, now_ts: str, now_hhmm: str) -> None:
         trade_id  = str(trade.get('_id') or '')
-        exit_hhmm = _extract_exit_hhmm(trade.get('exit_time') or '')
+        raw_exit_time = str(trade.get('exit_time') or '')
+        exit_hhmm = _extract_exit_hhmm(raw_exit_time)
         if not exit_hhmm or len(exit_hhmm) < 5:
             return
-        if now_hhmm < exit_hhmm:
+
+        underlying = str(
+            (trade.get('config') or {}).get('Ticker')
+            or (trade.get('strategy') or {}).get('Ticker')
+            or trade.get('ticker') or ''
+        )
+
+        from features.execution_socket import (
+            acquire_exit_time_squareoff_lock, _square_off_trade_like_manual, _entry_time_reached,
+        )
+
+        # _entry_time_reached is really "has this threshold been reached" —
+        # NSE HH:MM-only vs crypto full date+time (a crypto exit_time can be
+        # on a different calendar date than "now", which a plain HH:MM
+        # compare would silently mis-gate — see that function's docstring).
+        if not _entry_time_reached(raw_exit_time, now_ts, underlying):
             return  # not due yet
 
         activation_mode = str(trade.get('activation_mode') or '').strip()
         strategy_name    = str(trade.get('name') or trade.get('strategy_name') or '')
-
-        from features.execution_socket import acquire_exit_time_squareoff_lock, _square_off_trade_like_manual
 
         # Only one of {this monitor, the tick-driven force-exit} may act on
         # this trade within the lock's TTL window — see that function's

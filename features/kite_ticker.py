@@ -21,10 +21,11 @@ from __future__ import annotations
 
 import threading
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 from kiteconnect import KiteTicker
 from features.kite_event import build_broker_ltp_map
+from features.nse_market_hours import nse_trade_date
 from features.live_tick_dispatcher import live_tick_dispatcher
 from features.mongo_data import MongoData
 from features.debug_flags import runtime_print
@@ -124,7 +125,7 @@ class _TickerManager:
             self._last_minute = ""
             self._stopped     = False
             self.status       = "connecting"
-            self.started_at   = datetime.now().isoformat()
+            self.started_at   = datetime.now(timezone.utc).isoformat()
 
             ticker = KiteTicker(api_key, access_token)
             self._ticker = ticker
@@ -134,9 +135,19 @@ class _TickerManager:
                 if self._stopped:
                     return
 
-                now_dt     = datetime.now()
-                now_ts     = now_dt.strftime("%Y-%m-%dT%H:%M:%S")
-                trade_date = now_ts[:10]
+                # trade_date is the NSE trading calendar day (IST midnight
+                # boundary) — kept on IST wall clock explicitly, independent
+                # of whatever timezone this process's OS clock happens to be
+                # set to (production is UTC; a local dev box may be IST —
+                # datetime.now() alone would silently give a different "now"
+                # on each). now_ts/now_minute/listen_time drive the entry/exit
+                # gate against entry_time/exit_time, which are now stored as
+                # true UTC (see PortfolioActivation.tsx's istWallClockToUtcIso
+                # and algo.trade/api.py's _indicator_time_str), so those use
+                # datetime.now(timezone.utc) explicitly too.
+                now_dt     = datetime.now(timezone.utc).replace(tzinfo=None)
+                now_ts     = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+                trade_date = (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).strftime("%Y-%m-%d")
                 now_minute = now_ts[:16]
                 listen_time = now_ts[11:16]
 
@@ -276,7 +287,7 @@ class _TickerManager:
                     from features.live_event import sync_live_open_position_subscriptions
                     from features.fast_forward_event import sync_fast_forward_open_position_subscriptions
 
-                    current_trade_date = datetime.now().strftime("%Y-%m-%d")
+                    current_trade_date = nse_trade_date()
                     live_subscribed = sync_live_open_position_subscriptions(current_trade_date)
                     ff_subscribed = sync_fast_forward_open_position_subscriptions(current_trade_date)
                     # print(
@@ -292,8 +303,7 @@ class _TickerManager:
                 try:
                     from features.execution_socket import _load_running_trade_records
                     _db = MongoData()
-                    now_ts     = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
-                    trade_date = now_ts[:10]
+                    trade_date = (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).strftime("%Y-%m-%d")
                     records    = _load_running_trade_records(
                         _db, trade_date, activation_mode=ACTIVATION_MODE
                     )

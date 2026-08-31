@@ -73,6 +73,7 @@ SHOW_PRINT_STATEMENT = False
 
 # MongoData wrapper  (thin pymongo helper — db._db is the raw pymongo Database)
 from features.mongo_data import MongoData  # type: ignore
+from features.time_utils import to_utc_iso, utc_now_iso
 import builtins as _builtins_tc
 import features.debug_flags as _debug_flags_tc
 from features.debug_flags import runtime_print, trade_event_print
@@ -248,8 +249,14 @@ def is_sell(position_str: str) -> bool:
 
 def parse_timestamp(value: Any) -> datetime | None:
     """
-    Parse ISO timestamp strings into datetime objects.
-    Accepts: 'YYYY-MM-DDTHH:MM:SS', 'YYYY-MM-DD HH:MM:SS', 'YYYY-MM-DDTHH:MM'.
+    Parse ISO timestamp strings into datetime objects (naive — any UTC 'Z'/
+    offset marker is stripped, not converted; see the UTC-standardization
+    plan, which made 'Z'-suffixed UTC the platform-wide storage convention,
+    so this must keep accepting it — dropping the marker here matches
+    format_timestamp's own naive-UTC output, and every caller of this
+    function already treats its naive result as UTC).
+    Accepts: 'YYYY-MM-DDTHH:MM:SS[.ffffff][Z]', 'YYYY-MM-DD HH:MM:SS',
+    'YYYY-MM-DDTHH:MM'.
 
     Returns None if parsing fails — callers must handle None gracefully.
     """
@@ -257,7 +264,11 @@ def parse_timestamp(value: Any) -> datetime | None:
     if not raw:
         return None
     normalized = raw.replace(' ', 'T')
-    for fmt in ('%Y-%m-%dT%H:%M:%S', '%Y-%m-%dT%H:%M'):
+    if normalized.endswith('Z'):
+        normalized = normalized[:-1]
+    elif '+' in normalized[10:]:
+        normalized = normalized[:10] + normalized[10:].split('+')[0]
+    for fmt in ('%Y-%m-%dT%H:%M:%S.%f', '%Y-%m-%dT%H:%M:%S', '%Y-%m-%dT%H:%M'):
         try:
             return datetime.strptime(normalized, fmt)
         except ValueError:
@@ -271,8 +282,8 @@ def format_timestamp(dt: datetime) -> str:
 
 
 def now_iso() -> str:
-    """Current UTC time in ISO format ('YYYY-MM-DDTHH:MM:SSZ')."""
-    return datetime.now(timezone.utc).replace(tzinfo=None).strftime('%Y-%m-%dT%H:%M:%SZ')
+    """Current UTC time in ISO format ('2026-08-31T03:56:30.000Z')."""
+    return utc_now_iso()
 
 
 def build_trade_query(
@@ -714,11 +725,11 @@ def build_exit_trade_payload(
       'squared_off'– manual or broker-level square-off
     """
     payload = {
-        'trigger_timestamp':  now_ts,
+        'trigger_timestamp':  to_utc_iso(now_ts),
         'trigger_price':      exit_price,
         'price':              exit_price,
-        'traded_timestamp':   now_ts,
-        'exchange_timestamp': now_ts,
+        'traded_timestamp':   to_utc_iso(now_ts),
+        'exchange_timestamp': to_utc_iso(now_ts),
         'exit_reason':        exit_reason,
     }
     if exit_iv is not None:
@@ -952,7 +963,7 @@ def build_pending_leg(
         'expiry_kind':     str(leg_cfg.get('ExpiryKind') or leg_cfg.get('ExpiryType') or 'WEEKLY'),
         'strike_parameter': str(leg_cfg.get('StrikeParameter') or leg_cfg.get('StrikeType') or 'ATM'),
         'strike_value':    safe_float(leg_cfg.get('StrikeValue') or leg_cfg.get('strike_value') or 0),
-        'created_at':      now_ts,
+        'created_at':      to_utc_iso(now_ts),
         'parent_trade_id': str(trade.get('_id') or ''),
     }
 
@@ -1026,7 +1037,7 @@ def set_overall_feature_state(
             {'$set': {
                 'enabled':         enabled,
                 'status':          status,
-                'timestamp':       now_ts,
+                'timestamp':       to_utc_iso(now_ts),
                 'current_mtm':     round(current_mtm, 2),
                 'disabled_reason': disabled_reason,
             }},
@@ -3424,11 +3435,11 @@ def resolve_pending_leg_entry(
     )
 
     return {
-        'trigger_timestamp':  ctx.now_ts,
+        'trigger_timestamp':  to_utc_iso(ctx.now_ts),
         'trigger_price':      entry_price,
         'price':              entry_price,
-        'traded_timestamp':   ctx.now_ts,
-        'exchange_timestamp': ctx.now_ts,
+        'traded_timestamp':   to_utc_iso(ctx.now_ts),
+        'exchange_timestamp': to_utc_iso(ctx.now_ts),
         'spot_price':         spot,
         'expiry':             expiry,
         'strike':             strike,
@@ -3438,7 +3449,7 @@ def resolve_pending_leg_entry(
         'entry_iv':           entry_iv,
         'entry_vix':          entry_vix,
         'ltp':                entry_price,
-        'chain_timestamp':    str((chain_doc or {}).get('timestamp') or ctx.now_ts),
+        'chain_timestamp':    to_utc_iso(str((chain_doc or {}).get('timestamp') or ctx.now_ts)),
         'token':              str((chain_doc or {}).get('token') or ''),
         'instrument_token':   str((chain_doc or {}).get('token') or ''),
         'symbol':             str((chain_doc or {}).get('symbol') or ''),

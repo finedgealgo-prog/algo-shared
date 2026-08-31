@@ -125,7 +125,7 @@ class CentralTickClient:
             return
         self._running    = True
         self.status      = "connecting"
-        self.started_at  = datetime.now(IST).isoformat()
+        self.started_at  = datetime.now(timezone.utc).isoformat()
         self.tick_count  = 0
         Thread(
             target=lambda: asyncio.run(self._ws_loop()),
@@ -289,7 +289,7 @@ class CentralTickClient:
         changed_ask: dict[str, float] = data.get("changed_ask_map") or {}
         changed_bid_qty: dict[str, int] = data.get("changed_bid_qty_map") or {}
         changed_ask_qty: dict[str, int] = data.get("changed_ask_qty_map") or {}
-        now_ts       = str(data.get("now_ts") or datetime.now(IST).strftime("%Y-%m-%dT%H:%M:%S"))
+        now_ts       = str(data.get("now_ts") or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
         trade_date   = now_ts[:10]
         now_minute   = now_ts[:16]
         listen_time  = now_ts[11:16]

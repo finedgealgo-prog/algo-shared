@@ -21,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from features.mongo_data import MongoData
+from features.nse_market_hours import nse_trade_date
 from features.runtime_mode_registry import runtime_mode_registry
 
 log = logging.getLogger(__name__)
@@ -50,14 +51,14 @@ SHOW_MONITOR_LOGS = False
 
 
 def _now_iso() -> str:
-    return datetime.now(IST).strftime('%Y-%m-%dT%H:%M:%S')
+    return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
 def _normalize_trade_date(value: str | None = None) -> str:
     normalized = str(value or '').strip()
     if normalized:
         return normalized
-    return _now_iso()[:10]
+    return nse_trade_date()
 
 
 def _load_mode_records(db: MongoData, trade_date: str, activation_mode: str, scope: str = '') -> list[dict[str, Any]]:

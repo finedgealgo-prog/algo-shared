@@ -32,7 +32,7 @@ Modes:
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 log = logging.getLogger(__name__)
@@ -79,7 +79,12 @@ _DHAN_LEG_INSTRUMENT_MAP: dict[str, str] = {"index": "OPTIDX", "stock": "OPTSTK"
 def _parse_candle_datetime(candle: str) -> tuple[str, str]:
     """
     Parse candle string → (trade_date YYYY-MM-DD, candle_ts YYYY-MM-DDTHH:MM:SS).
-    Strips timezone offset.  Falls back to today at 15:30.
+    Strips timezone offset.  Falls back to today at NSE close.
+
+    `candle` is a true-UTC instant (frontend's nowIsoTs()/toISOString()) and
+    option_chain_historical_data is now stored as true UTC too (Phase D of
+    the UTC-standardization plan) — so the cap here is NSE close in UTC
+    (15:30 IST = 10:00 UTC), not a literal IST time.
     """
     raw = str(candle or "").strip()
     for sep in ("+", "Z"):
@@ -91,18 +96,18 @@ def _parse_candle_datetime(candle: str) -> tuple[str, str]:
         hm = time_part[:5]          # 'HH:MM'
         try:
             parsed_time = datetime.strptime(hm, "%H:%M")
-            if (parsed_time.hour, parsed_time.minute) > (15, 30):
-                hm = "15:30"
+            if (parsed_time.hour, parsed_time.minute) > (10, 0):
+                hm = "10:00"
         except ValueError:
-            hm = "15:30"
+            hm = "10:00"
         candle_ts = f"{date_part}T{hm}:00"
     else:
         date_part = raw[:10] if len(raw) >= 10 else date.today().isoformat()
-        candle_ts = f"{date_part}T15:30:00"
+        candle_ts = f"{date_part}T10:00:00"
 
     if len(date_part) != 10:
         date_part = date.today().isoformat()
-        candle_ts = f"{date_part}T15:30:00"
+        candle_ts = f"{date_part}T10:00:00"
 
     return date_part, candle_ts
 
@@ -122,8 +127,10 @@ def _normalize_range_ts(raw: str, *, is_end: bool = False) -> str:
     Pad a caller-supplied ISO timestamp out to 'YYYY-MM-DDTHH:MM:SS'.
     Accepts 'YYYY-MM-DD', 'YYYY-MM-DDTHH:MM', or already-full timestamps
     (extra offset/Z suffix stripped). Missing time-of-day defaults to
-    market open (09:15) for a start bound, market close (15:30) for an end
-    bound — same defaulting '15:30 cap' idea as _parse_candle_datetime.
+    market open (03:45 UTC = 09:15 IST) for a start bound, market close
+    (10:00 UTC = 15:30 IST) for an end bound — option_chain_historical_data
+    is stored as true UTC (Phase D of the UTC-standardization plan), same
+    defaulting-cap idea as _parse_candle_datetime.
     """
     ts = str(raw or "").strip()
     for sep in ("+", "Z"):
@@ -132,7 +139,7 @@ def _normalize_range_ts(raw: str, *, is_end: bool = False) -> str:
     if "T" not in ts and " " in ts:
         ts = ts.replace(" ", "T", 1)  # some callers send 'YYYY-MM-DD HH:MM:SS'
 
-    default_time = "15:30:00" if is_end else "09:15:00"
+    default_time = "10:00:00" if is_end else "03:45:00"
     if "T" not in ts:
         date_part = ts[:10] if len(ts) >= 10 else date.today().isoformat()
         return f"{date_part}T{default_time}"
@@ -445,8 +452,14 @@ def _fetch_kite_historical(
         from_dt = datetime.strptime(from_ts, "%Y-%m-%dT%H:%M:%S")
         to_dt   = datetime.strptime(to_ts, "%Y-%m-%dT%H:%M:%S")
     except ValueError:
-        from_dt = datetime.now().replace(hour=9, minute=15, second=0, microsecond=0)
-        to_dt   = datetime.now().replace(second=0, microsecond=0)
+        # Dhan/Kite's own historical-data REST APIs expect naive IST wall-clock
+        # datetimes (NSE's own convention) — derived explicitly from a UTC
+        # instant, not a naked datetime.now() (which would silently read this
+        # process's own system clock: IST on a local dev box, UTC in prod).
+        from features.nse_market_hours import IST  # type: ignore
+        now_ist = datetime.now(timezone.utc).astimezone(IST)
+        from_dt = now_ist.replace(hour=9, minute=15, second=0, microsecond=0, tzinfo=None)
+        to_dt   = now_ist.replace(second=0, microsecond=0, tzinfo=None)
 
     from features.broker_gateway import _active_broker  # type: ignore
     if _active_broker() == "dhan":
@@ -713,8 +726,8 @@ def _ensure_mtm_leg_cache_index(db) -> None:
 
 def _cache_fresh_enough(last_ts: str, to_ts: str) -> bool:
     try:
-        last_dt = datetime.strptime(last_ts, "%Y-%m-%dT%H:%M:%S")
-        to_dt = datetime.strptime(to_ts, "%Y-%m-%dT%H:%M:%S")
+        last_dt = datetime.strptime(last_ts.rstrip("Z"), "%Y-%m-%dT%H:%M:%S")
+        to_dt = datetime.strptime(to_ts.rstrip("Z"), "%Y-%m-%dT%H:%M:%S")
     except ValueError:
         return False
     return 0 <= (to_dt - last_dt).total_seconds() <= _MTM_LEG_CACHE_FRESHNESS_SECONDS
@@ -777,13 +790,16 @@ def get_mtm_historical_data(
     activation_mode – 'algo-backtest' | 'fast-forward' | 'live'
 
     Returns OHLCV candles from day-start up to (and including) the candle
-    minute — 09:15 IST for NSE tokens, 00:00 for crypto legs (Delta trades
-    24/7, so anchoring to NSE's open would silently truncate an
-    earlier-than-09:15 entry — see _fetch_crypto_leg_historical).
+    minute — NSE open (03:45 UTC = 09:15 IST) for NSE tokens, 00:00 UTC for
+    crypto legs (Delta trades 24/7, so anchoring to NSE's open would
+    silently truncate an earlier-than-09:15-IST entry — see
+    _fetch_crypto_leg_historical). option_chain_historical_data is stored
+    as true UTC (Phase D of the UTC-standardization plan), and `candle` is
+    itself a true-UTC instant (frontend's nowIsoTs()), so this bound is UTC.
     """
     normalized_mode = str(activation_mode or "").strip().lower()
     trade_date, candle_ts = _parse_candle_datetime(candle)
-    market_open_ts = f"{trade_date}T09:15:00"
+    market_open_ts = f"{trade_date}T03:45:00"
 
     token_keys = [_normalize_token(t) for t in str(tokens or "").split(",") if t.strip()]
     if not token_keys:

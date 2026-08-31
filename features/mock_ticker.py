@@ -38,9 +38,10 @@ import threading
 import logging
 import json
 from pathlib import Path
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from features.mongo_data import MongoData
+from features.nse_market_hours import nse_trade_date
 
 logger = logging.getLogger(__name__)
 
@@ -290,7 +291,7 @@ class _MockTickerManager:
             "mock_current_time": self.mock_current_time,
             "status": self.status,
             "started_at": self.started_at,
-            "saved_at": datetime.now().isoformat(),
+            "saved_at": datetime.now(timezone.utc).isoformat(),
         }
         try:
             STATE_FILE.write_text(json.dumps(state, indent=2), encoding="utf-8")
@@ -327,7 +328,7 @@ class _MockTickerManager:
             if "T" in ts:
                 dt = datetime.fromisoformat(ts[:19])
             elif ":" in ts:
-                today = datetime.now().strftime("%Y-%m-%d")
+                today = nse_trade_date()  # operator types NSE-session HH:MM, e.g. "09:20"
                 dt    = datetime.fromisoformat(f"{today}T{ts[:5]}:00")
             else:
                 return {"ok": False, "message": f"Unknown format: {ts}"}
@@ -394,7 +395,7 @@ class _MockTickerManager:
             self._last_minute = ""
             self._stopped     = False
             self.status       = "connecting"
-            self.started_at   = datetime.now().isoformat()
+            self.started_at   = datetime.now(timezone.utc).isoformat()
             self._save_state()
 
             ticker = MockTicker(mock_time=self._mock_time_str)
@@ -458,7 +459,7 @@ class _MockTickerManager:
 
                 if listeners:
                     tick_payload = {
-                        "timestamp": datetime.now().strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3],
+                        "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z",
                         "ltp_map": current_ltp_map,
                         "spot_map": current_spot_map,
                         "changed_ltp_map": {

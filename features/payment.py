@@ -1141,7 +1141,10 @@ def _algotrade_currently_running(db, user_id: str, activation_mode: str) -> int:
         "active_on_server": True,
     }
     if activation_mode in {"live", "fast-forward", "forward-test"}:
-        today = datetime.now(_IST).strftime("%Y-%m-%d")
+        # creation_ts is stored as true UTC (see the UTC-standardization
+        # plan) — match against a UTC "today", not IST, or this regex-prefix
+        # filter silently misses/over-counts activations near IST midnight.
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         query["creation_ts"] = {"$regex": f"^{re.escape(today)}"}
     return db["algo_trades"].count_documents(query)
 

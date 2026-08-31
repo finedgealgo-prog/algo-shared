@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from datetime import datetime
+from datetime import datetime, timezone
 
 from fastapi import APIRouter
 
@@ -50,7 +50,7 @@ def _get_dhan_scrip_master_rows() -> list[dict]:
     restart) reads the Mongo copy instead of re-hitting Dhan directly.
     """
     import io as _io, csv as _csv
-    today_str = datetime.now().strftime("%Y-%m-%d")
+    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     if _DHAN_SCRIP_MASTER_CACHE.get("rows") and _DHAN_SCRIP_MASTER_CACHE.get("date") == today_str:
         return _DHAN_SCRIP_MASTER_CACHE["rows"]
 
@@ -100,7 +100,7 @@ def _get_dhan_index_option_master() -> dict[str, list[dict]]:
     for index (OPTIDX) contracts — NIFTY, SENSEX, BANKNIFTY, etc. — straight from Dhan's
     scrip master CSV. Cached once per calendar day, same shape as the commodity master.
     """
-    today_str = datetime.now().strftime("%Y-%m-%d")
+    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     if _DHAN_INDEX_OPTION_CACHE.get("rows") and _DHAN_INDEX_OPTION_CACHE.get("date") == today_str:
         return _DHAN_INDEX_OPTION_CACHE["rows"]
 
@@ -137,7 +137,7 @@ def _get_dhan_index_future_master() -> dict[str, list[dict]]:
     Returns {instrument: [{sec_id, symbol, expiry, exchange, lot_size}]} for index
     (FUTIDX) futures contracts, straight from Dhan's scrip master CSV.
     """
-    today_str = datetime.now().strftime("%Y-%m-%d")
+    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     if _DHAN_INDEX_FUTURE_CACHE.get("rows") and _DHAN_INDEX_FUTURE_CACHE.get("date") == today_str:
         return _DHAN_INDEX_FUTURE_CACHE["rows"]
 
@@ -178,7 +178,7 @@ def _get_dhan_commodity_master() -> dict[str, list[dict]]:
     on futures (OPTFUT, opt_type CE/PE). Underlyings aren't a fixed list like the indices;
     they're discovered straight from whatever Dhan's scrip master actually carries.
     """
-    today_str = datetime.now().strftime("%Y-%m-%d")
+    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     if _DHAN_COMMODITY_MASTER_CACHE.get("rows") and _DHAN_COMMODITY_MASTER_CACHE.get("date") == today_str:
         return _DHAN_COMMODITY_MASTER_CACHE["rows"]
 
@@ -260,7 +260,7 @@ def _sync_dhan_index_option_tokens(instrument: str) -> dict:
     try:
         col = db._db["active_option_tokens"]
         _ensure_active_option_tokens_index(col)
-        now_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")
+        now_ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%fZ")
         expiries: set[str] = set()
         ops = []
         for c in contracts:
@@ -346,7 +346,7 @@ def _sync_dhan_index_future_tokens(instrument: str) -> dict:
     try:
         col = db._db["active_option_tokens"]
         _ensure_active_option_tokens_index(col)
-        now_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")
+        now_ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%fZ")
         expiries: set[str] = set()
         ops = []
         for c in contracts:
@@ -425,7 +425,7 @@ def _sync_dhan_commodity_tokens(instrument: str) -> dict:
     try:
         col = db._db["active_option_tokens"]
         _ensure_active_option_tokens_index(col)
-        now_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")
+        now_ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%fZ")
         expiries: set[str] = set()
         ops = []
         for c in contracts:
@@ -555,7 +555,7 @@ def _run_bg_sync(instrument: str) -> None:
     global _bg_sync_state
     _bg_sync_state["running"] = True
     _bg_sync_state["instrument"] = instrument
-    _bg_sync_state["started_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    _bg_sync_state["started_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     _bg_sync_state["finished_at"] = ""
     _bg_sync_state["result"] = None
     _bg_sync_state["error"] = ""
@@ -576,7 +576,7 @@ def _run_bg_sync(instrument: str) -> None:
         _bg_sync_state["error"] = str(exc)
     finally:
         _bg_sync_state["running"] = False
-        _bg_sync_state["finished_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        _bg_sync_state["finished_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
 @router.get("/algo/sync-tokens/start/{instrument}")
@@ -630,5 +630,5 @@ async def bg_sync_stop():
         return {"status": "not_running", "message": "No sync is currently running."}
     _bg_sync_state["running"] = False
     _bg_sync_state["error"] = "Stopped by user"
-    _bg_sync_state["finished_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    _bg_sync_state["finished_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     return {"status": "stop_requested", "message": "Stop signal sent. Thread will finish current batch."}

@@ -97,7 +97,7 @@ live_quote_socket_router = APIRouter()
 
 
 def _now_iso() -> str:
-    return datetime.now(IST).strftime("%Y-%m-%dT%H:%M:%S")
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 @dataclass

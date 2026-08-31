@@ -25,7 +25,7 @@ VALID_MODES = {MODE_LTP, MODE_QUOTE, MODE_FULL}
 
 
 def _now_iso() -> str:
-    return datetime.now(IST).strftime("%Y-%m-%dT%H:%M:%S")
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _json_default(value: Any) -> str:

@@ -71,7 +71,7 @@ def _cached_token_doc(db, instrument: str, expiry: str, strike: float, option_ty
 # ─── Helpers ──────────────────────────────────────────────────────────────────
 
 def _now_iso() -> str:
-    return datetime.now(IST).strftime('%Y-%m-%dT%H:%M:%S')
+    return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
 def _build_message(message_type: str, message: str, data: Any = None) -> str:

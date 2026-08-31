@@ -34,10 +34,11 @@ import struct
 import threading
 import time
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
 from features.live_tick_dispatcher import live_tick_dispatcher
+from features.nse_market_hours import nse_trade_date
 
 logger = logging.getLogger(__name__)
 
@@ -431,7 +432,7 @@ class _DhanTickerManager:
             self.error_msg     = ""
             self._stopped      = False
             self.status        = "connecting"
-            self.started_at    = datetime.now().isoformat()
+            self.started_at    = datetime.now(timezone.utc).isoformat()
 
             # print(
                 # f"[DHAN TICKER START] user_id={user_id} "
@@ -656,7 +657,7 @@ class _DhanTickerManager:
             # print("[DHAN CHAIN FEED] prewarm skipped — no instruments configured in algo_subscribe_index")
             return
 
-        today = datetime.now().strftime("%Y-%m-%d")
+        today = nse_trade_date()
         # Only prewarm instruments present in both admin config and active spot tokens.
         active_set = set(underlyings) if underlyings else set()
         index_underlyings = [u for u in configured if not active_set or u in active_set]
@@ -1009,7 +1010,7 @@ class _DhanTickerManager:
         notification — chain-warming ticks never touch the execution-critical
         path, same as before this change; only the packet richness grew.
         """
-        now_ts = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+        now_ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         _EXCH_NSE_FNO = 2
         _EXCH_BSE_FNO = 3
 
@@ -1170,7 +1171,7 @@ class _DhanTickerManager:
             try:
                 from features.live_event import sync_live_open_position_subscriptions
                 from features.fast_forward_event import sync_fast_forward_open_position_subscriptions
-                trade_date = datetime.now().strftime("%Y-%m-%d")
+                trade_date = nse_trade_date()
                 sync_live_open_position_subscriptions(trade_date)
                 sync_fast_forward_open_position_subscriptions(trade_date)
             except Exception as exc:
@@ -1260,9 +1261,14 @@ class _DhanTickerManager:
           bytes 8-11 : LTP              (float32, LE)
           bytes 12-15: last_trade_time  (int32, LE)
         """
-        now_dt      = datetime.now()
-        now_ts      = now_dt.strftime("%Y-%m-%dT%H:%M:%S")
-        trade_date  = now_ts[:10]
+        # Explicit UTC instant + explicitly-derived IST trade_date — not the
+        # process's own system clock (production is UTC; a local dev box may
+        # be IST — naked datetime.now() would silently differ between the
+        # two). Mirrors kite_ticker.py's already-fixed _on_ticks exactly;
+        # this is the Dhan-WS counterpart of that same tick-handler fix.
+        now_dt      = datetime.now(timezone.utc).replace(tzinfo=None)
+        now_ts      = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+        trade_date  = (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).strftime("%Y-%m-%d")
         now_minute  = now_ts[:16]
         listen_time = now_ts[11:16]
 

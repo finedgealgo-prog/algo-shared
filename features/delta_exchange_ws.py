@@ -28,7 +28,7 @@ import json
 import logging
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 
 import websocket
 
@@ -197,7 +197,12 @@ class _DeltaTickerManager:
             if ltp <= 0:
                 return
 
-            now_dt = datetime.now()
+            # Crypto trades 24/7 with no NSE-style session boundary, so unlike
+            # kite_ticker.py's NSE tick handler there's no separate IST-vs-UTC
+            # split needed here — trade_date and the entry/exit gate both use
+            # the same true-UTC "now" (explicit timezone.utc, independent of
+            # whatever timezone this process's OS clock happens to be set to).
+            now_dt = datetime.now(timezone.utc).replace(tzinfo=None)
             now_ts = now_dt.strftime("%Y-%m-%dT%H:%M:%S")
             live_tick_dispatcher.dispatch_tick(
                 scope="crypto",
