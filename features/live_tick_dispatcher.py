@@ -117,6 +117,16 @@ class _SpotWriterQueue:
 
 
 def _persist_spot_ticks(db: MongoData, spot_ticks_received: list[tuple[str, float, str]], source: str) -> None:
+    # Disabled 2026-09-01 per explicit request to stop this per-tick Mongo
+    # write (it was the top mongod CPU contributor during market hours).
+    # Known readers that lose their data source as a result: alert_checker.py
+    # (chart price/trendline alert webhooks, all 4 processes that run it —
+    # algo.trade/simulator/scanner/signals), live_entry_monitor.py's DB
+    # fallback when the live Kite LTP map misses, leg_range_monitor.py's
+    # range-breakout fallback, execution_socket.py's VIX/prev-close lookups,
+    # and the historical MTM chart. Re-enable by removing this early return
+    # if any of those break.
+    return
     if not spot_ticks_received:
         return
     try:
@@ -372,6 +382,17 @@ def _run_momentum_for_live_ff(
     except Exception:
         pass
 
+    # No proactive REST fallback here on purpose — deliberately NOT fetching a
+    # quote for every underlying missing from spot_map on every tick
+    # regardless of whether anything is about to trigger. spot_map is checked
+    # every tick (cheap, in-memory, free) purely to evaluate trigger
+    # conditions; a REST call only has a reason to exist the instant a
+    # specific trade's condition actually fires and needs a reliable price to
+    # act on — done reactively, per-trade, right there, by
+    # _process_momentum_pending_feature_legs' own fallback (execution_socket.py)
+    # and its async fast-forward twin (async_entry_engine.py) — not proactively
+    # here for every trade every second.
+
     # Split crypto (Delta Exchange) trades out from the rest — the async
     # engine (async_entry_engine.py) has no Delta/crypto handling at all: its
     # index_spot_doc/ltp_map only ever come from Kite/NSE data (spot_map),
@@ -459,6 +480,18 @@ def _run_momentum_for_live_ff(
         future.result()  # re-raise is impossible here — errors are caught inside the helper
 
 
+# Fast-forward's momentum-pending check otherwise runs on every incoming
+# tick (~250ms-1s per the pool comment above) for every running fast-forward
+# trade, regardless of how few trades are active — under CPU pressure this is
+# the cheapest lever to pull since fast-forward has no real-money urgency
+# (unlike 'live'). Gate it to once per _FF_MOMENTUM_THROTTLE_SECONDS; the
+# entry-execution check right below it (_execute_backtest_entries) is
+# untouched, so entry_time-based entries still fire on time — only the
+# momentum-pending-leg re-check on ticks between entries gets coalesced.
+_FF_MOMENTUM_THROTTLE_SECONDS = float(os.getenv('FF_MOMENTUM_THROTTLE_SECONDS', '1.0'))
+_ff_momentum_last_run_ts = 0.0
+
+
 def _run_entries_for_mode(
     db: MongoData,
     trade_date: str,
@@ -482,7 +515,13 @@ def _run_entries_for_mode(
 
     # For live/fast-forward/forward-test: process momentum-pending legs for ALL
     # running trades on every tick — independent of entry_time matching.
-    if activation_mode in {'live', 'fast-forward', 'forward-test'}:
+    if activation_mode == 'fast-forward':
+        global _ff_momentum_last_run_ts
+        now_mono = time.monotonic()
+        if now_mono - _ff_momentum_last_run_ts >= _FF_MOMENTUM_THROTTLE_SECONDS:
+            _ff_momentum_last_run_ts = now_mono
+            _run_momentum_for_live_ff(db, trade_date, activation_mode, now_ts, records)
+    elif activation_mode in {'live', 'forward-test'}:
         _run_momentum_for_live_ff(db, trade_date, activation_mode, now_ts, records)
 
     if activation_mode not in {"live", "fast-forward", "forward-test"}:

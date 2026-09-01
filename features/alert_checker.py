@@ -3,11 +3,15 @@ alert_checker.py
 ─────────────────
 Background loop that evaluates the chart price/trendline alerts the
 algo-admin frontend stores in `tv_alerts` (one document per alert — see
-GET/PUT/DELETE /simulator/alerts) against the live spot price landing in
-`option_chain_index_spot` (written by live_tick_dispatcher's
-spot_tick_writer from the Kite ticker) — and fires each alert's webhook
-the moment its condition is met, independent of whether any browser tab
-with the chart open is still alive.
+GET/PUT/DELETE /simulator/alerts) against the live spot price — read from
+the WS ticker's spot_map (works in every process via the central-tick
+proxy, not just algo.trade), falling back to a coalesced Dhan REST quote
+for whatever's still missing, and only then a DB read from
+`option_chain_index_spot` (that write was disabled 2026-09-01, see
+live_tick_dispatcher._persist_spot_ticks; the DB read here is a
+last-resort for whatever old data may still be there) — and fires each
+alert's webhook the moment its condition is met, independent of whether
+any browser tab with the chart open is still alive.
 
 Ports the exact crossing / trigger-mode / trendline-value / webhook-retry
 math from algo-admin's src/pages/Simulator/Chart.tsx (didCrossLevel,
@@ -26,6 +30,7 @@ import asyncio
 import json
 import logging
 import re
+import threading
 import time
 from typing import Any
 
@@ -191,7 +196,9 @@ def _signed_trading_minutes(from_ms: float, to_ms: float) -> float:
     return -_trading_minutes_between(to_ms, from_ms)
 
 
-def _get_trendline_price_at_time(points: list[dict] | None, t: float) -> float | None:
+def _get_trendline_price_at_time(
+    points: list[dict] | None, t: float, precomputed_total_minutes: float | None = None,
+) -> float | None:
     if not points or len(points) < 2:
         return None
     start, end = points[0], points[-1]
@@ -201,7 +208,15 @@ def _get_trendline_price_at_time(points: list[dict] | None, t: float) -> float |
         return None
     if start_price is None or end_price is None:
         return None
-    total_minutes = _signed_trading_minutes(start_time, end_time)
+    # start_time/end_time (and so the trading-minutes distance between them)
+    # are fixed once the alert is saved — chart_api.py's alert-save handler
+    # precomputes this once into the alert doc's _trendline_total_trading_minutes
+    # field instead of every poll cycle redoing the same day-by-day walk.
+    # Only recomputed here for an alert saved before that field existed.
+    total_minutes = (
+        precomputed_total_minutes if precomputed_total_minutes is not None
+        else _signed_trading_minutes(start_time, end_time)
+    )
     if total_minutes == 0:
         return None
     slope_per_minute = (end_price - start_price) / total_minutes
@@ -223,7 +238,8 @@ def _find_bar_idx(bar_times: list[float], t: float) -> int:
 
 
 def _get_trendline_price_at_time_from_bars(
-    points: list[dict] | None, t: float, bars: list[dict]
+    points: list[dict] | None, t: float, bars: list[dict],
+    precomputed_total_minutes: float | None = None,
 ) -> float | None:
     """Exact port of Chart.tsx's getTrendlinePriceAtTime: interpolates by
     BAR INDEX (equal on-screen spacing, same as the frontend chart renders)
@@ -272,7 +288,7 @@ def _get_trendline_price_at_time_from_bars(
     # Not enough bar history to resolve both anchors (e.g. line drawn
     # further back than the fetched window) — fall back to the calendar
     # approximation rather than silently returning a wrong/no value.
-    return _get_trendline_price_at_time(points, t)
+    return _get_trendline_price_at_time(points, t, precomputed_total_minutes)
 
 
 def _is_time_inside_alert_line(points: list[dict] | None, line_mode: str | None, t: float) -> bool:
@@ -310,9 +326,10 @@ def _get_alert_price_at_time(alert: dict, t: float, bars: list[dict] | None = No
         points = alert.get("linePoints")
         if not _is_time_inside_alert_line(points, alert.get("lineMode"), t):
             return None
+        precomputed_total_minutes = alert.get("_trendline_total_trading_minutes")
         if bars:
-            return _get_trendline_price_at_time_from_bars(points, t, bars)
-        return _get_trendline_price_at_time(points, t)
+            return _get_trendline_price_at_time_from_bars(points, t, bars, precomputed_total_minutes)
+        return _get_trendline_price_at_time(points, t, precomputed_total_minutes)
     price = alert.get("price")
     return float(price) if isinstance(price, (int, float)) else None
 
@@ -425,11 +442,11 @@ class _AlertChecker:
     def _get_trendline_bars(self, symbol: str, trendline_alerts: list[dict]) -> list[dict]:
         """Real historical bars for a symbol's active trendline alerts,
         cached for _TRENDLINE_BARS_TTL_SECONDS — get_index_historical_chart_
-        bars hits a live broker API, so refetching every 2s poll for every
-        symbol with a trendline alert would hammer it for no reason: bar
-        geometry (used only for the equal-spacing slope math) doesn't need
-        per-poll freshness, only the live tick price — fetched separately,
-        every cycle, from option_chain_index_spot — does."""
+        bars hits a live broker API, so refetching on every tick-driven cycle
+        for every symbol with a trendline alert would hammer it for no
+        reason: bar geometry (used only for the equal-spacing slope math)
+        doesn't need per-tick freshness, only the live spot price (WS
+        spot_map, see run_cycle) does."""
         now = time.time()
         cached = self._trendline_bars_cache.get(symbol)
         if cached and now - cached[0] < _TRENDLINE_BARS_TTL_SECONDS:
@@ -488,8 +505,41 @@ class _AlertChecker:
                 logger.exception("[alert_checker] ensure_stock_spot_subscribed error")
             self._ensured_underlyings.update(new_underlyings)
 
+        # Priority: live WS spot_map (in-memory; works in every process via
+        # the central-tick proxy, not just algo.trade — see
+        # broker_gateway.get_broker_ltp_map's own central-tick comment) →
+        # Dhan REST quote (indices only, coalesced so N alerts on the same
+        # underlying share one call) → DB (option_chain_index_spot stopped
+        # being written 2026-09-01, kept only as a last-resort read for
+        # whatever old data may still be there).
         current_price_by_underlying: dict[str, float] = {}
+        try:
+            from features.broker_gateway import broker_ticker_manager as _btm_alert  # type: ignore
+            _ws_spot_map = dict(_btm_alert.spot_map or {})
+        except Exception:
+            _ws_spot_map = {}
+
+        _still_missing: set[str] = set()
         for underlying in needed_underlyings:
+            ws_price = _ws_spot_map.get(underlying)
+            if isinstance(ws_price, (int, float)) and ws_price > 0:
+                current_price_by_underlying[underlying] = float(ws_price)
+            else:
+                _still_missing.add(underlying)
+
+        if _still_missing:
+            try:
+                from features.execution_socket import _get_dhan_spot_coalesced  # type: ignore
+                for underlying in _still_missing:
+                    rest_price = _get_dhan_spot_coalesced(MongoData(), underlying)
+                    if rest_price > 0:
+                        current_price_by_underlying[underlying] = rest_price
+            except Exception:
+                logger.exception("[alert_checker] dhan spot fallback error")
+
+        for underlying in needed_underlyings:
+            if underlying in current_price_by_underlying:
+                continue
             latest = spot_col.find_one({"underlying": underlying}, sort=[("timestamp", -1)])
             close = latest.get("close") if latest else None
             if isinstance(close, (int, float)):
@@ -885,17 +935,46 @@ class _AlertChecker:
 
 _checker = _AlertChecker()
 
+# Tick-driven wake-up: a live broker tick means fresh spot_map data just
+# landed, which is exactly when a price/trendline alert might have crossed —
+# so wake run_cycle() immediately instead of waiting up to POLL_INTERVAL_
+# SECONDS for the next fixed-interval poll. The listener itself only sets
+# this Event (cheap, thread-safe) — it fires on the ticker's own thread, so
+# it must never do real work (Mongo reads/writes, webhook HTTP calls) here;
+# run_cycle() still does all of that via asyncio.to_thread, unchanged.
+_tick_arrived_event = threading.Event()
+_tick_listener_registered = False
+
+
+def _on_broker_tick_for_alerts(ltp_map: dict) -> None:
+    _tick_arrived_event.set()
+
 
 async def start_alert_checker_loop() -> None:
     """Call once from a FastAPI startup hook — runs forever for the life of
     the process, same shape as api.py's other startup background loops
     (e.g. _auto_daily_scanner_snapshot)."""
+    global _tick_listener_registered
+    if not _tick_listener_registered:
+        try:
+            from features.broker_gateway import broker_add_tick_listener
+            broker_add_tick_listener(_on_broker_tick_for_alerts)
+            _tick_listener_registered = True
+        except Exception:
+            logger.exception(
+                "[alert_checker] tick listener registration failed — "
+                "falling back to fixed %ss polling", POLL_INTERVAL_SECONDS,
+            )
     while True:
         try:
             await asyncio.to_thread(_checker.run_cycle)
         except Exception:
             logger.exception("[alert_checker] check cycle failed")
-        await asyncio.sleep(POLL_INTERVAL_SECONDS)
+        # Wake on the next tick, or POLL_INTERVAL_SECONDS as a safety net —
+        # covers pre-market/post-close (no ticks flowing) and the listener
+        # failing to register above.
+        await asyncio.to_thread(_tick_arrived_event.wait, POLL_INTERVAL_SECONDS)
+        _tick_arrived_event.clear()
 
 
 async def start_indicator_alert_scheduler_loop() -> None:

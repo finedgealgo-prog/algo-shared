@@ -401,6 +401,23 @@ async def save_chart_alert(
         doc["page_id"] = normalized_page_id
         doc["symbol"] = normalized_symbol
         doc["updated_at"] = now_str
+
+        # Precompute once at save time instead of every ~2s poll cycle for the
+        # life of the alert: linePoints (start/end time+price) are fixed once
+        # saved, so the trading-minutes distance between them (the expensive
+        # part — a day-by-day walk skipping weekends/off-hours) never changes
+        # either. alert_checker._get_trendline_price_at_time reads this if
+        # present, falls back to recomputing for any alert saved before this
+        # field existed.
+        if source_type == "trendline":
+            points = doc.get("linePoints") or []
+            if len(points) >= 2:
+                start, end = points[0], points[-1]
+                start_time, end_time = start.get("time"), end.get("time")
+                if isinstance(start_time, (int, float)) and isinstance(end_time, (int, float)) and start_time != end_time:
+                    from features.alert_checker import _signed_trading_minutes
+                    doc["_trendline_total_trading_minutes"] = _signed_trading_minutes(start_time, end_time)
+
         _tv_alerts_col.update_one(
             {"id": alert_id, "user_id": user_id},
             {"$set": doc},

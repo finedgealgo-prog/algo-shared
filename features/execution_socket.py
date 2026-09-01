@@ -3906,6 +3906,62 @@ def _record_live_entry_blocked(
         log.warning('entry-blocked telegram notify error trade=%s leg=%s: %s', trade_id, leg_id, exc)
 
 
+# ── Coalesced reactive spot fallback (many trades, one underlying, one call) ──
+#
+# _process_momentum_pending_feature_legs() below fires a Dhan REST quote
+# fallback (_fetch_dhan_index_quotes) only when the WS ticker has no price for
+# a trade's underlying — reactive, not a proactive per-tick poll (see
+# live_tick_dispatcher.py's _run_momentum_for_live_ff, which deliberately does
+# NOT prefetch this). But every trade sharing that underlying gets processed
+# in the same tick (often concurrently, via _run_momentum_for_live_ff's
+# thread pool) — during a real WS gap, N trades on the same underlying would
+# otherwise each independently call _fetch_dhan_index_quotes for the exact
+# same data. This coalesces those into one real call: the first caller for an
+# underlying in a short window does the fetch, every other caller in that
+# same window (in-flight, or within the TTL right after) reuses its result.
+_SPOT_COALESCE_LOCK = threading.Lock()
+_SPOT_COALESCE_INFLIGHT: dict[str, threading.Event] = {}
+_SPOT_COALESCE_RESULT: dict[str, tuple[float, float]] = {}  # underlying -> (monotonic_ts, spot_price)
+_SPOT_COALESCE_TTL_SECONDS = 1.0
+
+
+def _get_dhan_spot_coalesced(db: MongoData, underlying: str) -> float:
+    import time as _time_coalesce
+
+    now = _time_coalesce.monotonic()
+    is_leader = False
+    with _SPOT_COALESCE_LOCK:
+        cached = _SPOT_COALESCE_RESULT.get(underlying)
+        if cached and (now - cached[0]) < _SPOT_COALESCE_TTL_SECONDS:
+            return cached[1]
+        event = _SPOT_COALESCE_INFLIGHT.get(underlying)
+        if event is None:
+            event = threading.Event()
+            _SPOT_COALESCE_INFLIGHT[underlying] = event
+            is_leader = True
+
+    if not is_leader:
+        event.wait(timeout=5.0)
+        cached = _SPOT_COALESCE_RESULT.get(underlying)
+        return cached[1] if cached else 0.0
+
+    spot_price = 0.0
+    try:
+        quotes = _fetch_dhan_index_quotes(db, {underlying})
+        info = quotes.get(underlying) or {}
+        val = info.get('spot_price') or info.get('ltp') or 0
+        if val:
+            spot_price = float(val)
+    except Exception as exc:
+        log.warning('[SPOT QUOTE] coalesced dhan fallback error underlying=%s: %s', underlying, exc)
+    finally:
+        with _SPOT_COALESCE_LOCK:
+            _SPOT_COALESCE_RESULT[underlying] = (_time_coalesce.monotonic(), spot_price)
+            _SPOT_COALESCE_INFLIGHT.pop(underlying, None)
+        event.set()
+    return spot_price
+
+
 def _process_momentum_pending_feature_legs(
     db: MongoData, trade: dict, chain_col, trade_date: str, now_ts: str,
     lot_size: int, index_spot_doc: dict | None = None, market_cache: dict | None = None,
@@ -4062,14 +4118,32 @@ def _process_momentum_pending_feature_legs(
     spot_price = _safe_float(index_spot_doc.get('spot_price'))
     # print(f'[PENDING FEATURE FLOW] trade_id={trade_id} mode={activation_mode or "-"} state=spot_from_db underlying={underlying} spot_price={spot_price}')
 
-    # For live/fast-forward: try socket ticker, then Kite quote API as final fallback.
-    # The quote API handles post-3:30 PM entries where the socket is no longer streaming.
+    # For live/fast-forward: try socket ticker, then a live broker REST quote as
+    # final fallback (handles post-3:30 PM entries / WS gaps where the socket
+    # is no longer streaming, and days where option_chain_index_spot has no
+    # fresh row — that write was disabled 2026-09-01, see
+    # live_tick_dispatcher._persist_spot_ticks). Backtest/historical replay
+    # (activation_mode not in this set) keeps reading the DB above unchanged —
+    # that's real historical data, not a stale-live-write problem.
     if spot_price <= 0 and activation_mode in {'live', 'fast-forward', 'forward-test'}:
         try:
             from features.live_monitor_socket import _get_active_ticker_manager
             spot_price = _safe_float(_get_active_ticker_manager().get_spot(underlying))
         except Exception:
             pass
+    # Dhan REST quote — coalesced (_get_dhan_spot_coalesced) so N trades on
+    # the same underlying hitting this fallback in the same tick share ONE
+    # real call instead of each firing their own. Tried before the
+    # Kite-specific quote below since this deployment runs Dhan as the active
+    # broker (that Kite path is effectively dead here, kept only for a
+    # Kite-configured deployment).
+    if spot_price <= 0 and activation_mode in {'live', 'fast-forward', 'forward-test'}:
+        try:
+            _qp = _get_dhan_spot_coalesced(db, underlying.upper())
+            if _qp > 0:
+                spot_price = _qp
+        except Exception as exc:
+            log.warning('[SPOT QUOTE] dhan fallback error underlying=%s: %s', underlying, exc)
     if spot_price <= 0 and activation_mode in {'live', 'fast-forward', 'forward-test'}:
         try:
             from features.fast_forward_event import QUOTE_INSTRUMENT_BY_UNDERLYING
@@ -7680,6 +7754,18 @@ def _previous_session_close(col, underlying: str, today: str) -> float:
         # previous_close (24121.19 instead of the genuine 24052.05, which only
         # arrived late at 15:49:59 and got caught by the any_doc fallback below
         # — but only once this window stopped falsely matching first.
+        # Dhan's own historical-candle API is authoritative for a genuine daily
+        # close and doesn't depend on option_chain_index_spot having recorded
+        # anything that day at all (that write was disabled 2026-09-01 — see
+        # live_tick_dispatcher._persist_spot_ticks — so it's now tried FIRST,
+        # not as a fallback). The two Mongo lookups below (closing-window tick,
+        # then any tick that day) only still fire for a day where
+        # option_chain_index_spot happens to hold old data from before the
+        # write was disabled, or if Dhan's API is unavailable (no enabled
+        # session / API error) — see _dhan_daily_close's own docstring.
+        dhan_close = _dhan_daily_close(col, underlying, day_str)
+        if dhan_close > 0:
+            return dhan_close
         # option_chain_index_spot.timestamp is stored as true UTC (see the
         # UTC-standardization plan) — this window is NSE close (15:30 IST)
         # +/- the same buffer, in UTC: 15:20-15:35 IST = 09:50-10:05 UTC.
@@ -7689,21 +7775,6 @@ def _previous_session_close(col, underlying: str, today: str) -> float:
         )
         if close_doc:
             return _safe_float(close_doc.get('spot_price'))
-        # No tick landed in the post-close window that day — most often because this
-        # process (or whatever fed option_chain_index_spot) simply wasn't running
-        # through market close that day, common on a dev box that isn't up 24/7, not
-        # just the feed-gap case the comment above describes. The any_doc fallback
-        # below grabs whichever tick happens to be chronologically latest that day,
-        # which on a sparse day can be a random mid-morning/test tick nowhere near
-        # the real close — confirmed live: that produced a silently wrong
-        # previous_close every single morning, since _STABLE_PREV_CLOSE then locks
-        # that wrong value in for the rest of the day. Dhan's own historical-candle
-        # API is authoritative for a genuine daily close and doesn't depend on this
-        # process's own uptime, so it's tried first; any_doc stays as the last resort
-        # for when Dhan itself is unavailable (no enabled session / API error).
-        dhan_close = _dhan_daily_close(col, underlying, day_str)
-        if dhan_close > 0:
-            return dhan_close
         any_doc = col.find_one(
             {'underlying': underlying, 'timestamp': {'$gte': day_str, '$lt': f'{day_str}T23:59:59Z'}},
             sort=[('timestamp', -1)],

@@ -43,6 +43,13 @@ from datetime import datetime, timezone, timedelta
 
 log = logging.getLogger(__name__)
 
+# How long a strategy that hasn't entered yet is allowed to keep retrying
+# with no live spot price before being auto-squared-off. Pre-entry only —
+# see _check_spot_or_timeout() — there are never any open legs at this
+# stage, so "squared off" here means square_off_trade() finds nothing to
+# close and just marks status=SquaredOff via mark_trade_squared_off().
+SPOT_PRICE_TIMEOUT_SECONDS = 30.0
+
 
 def _trace_stdout(message: str) -> None:
     """Print entry-monitor traces immediately to the Python terminal."""
@@ -81,11 +88,12 @@ def _now_ist_hhmm() -> str:
 
 
 # entry_time/exit_time are now sent (and gated) as true UTC — see
-# PortfolioActivation.tsx's istWallClockToUtcIso. trade_date and the
-# option_chain_index_spot fallback lookup in _get_spot_price() intentionally
-# keep using _now_ist_ts() above: trade_date is the NSE calendar trading day
-# (IST midnight boundary), and that collection's own timestamp field is still
-# on the legacy IST convention — only the entry-time gate itself moves to UTC.
+# PortfolioActivation.tsx's istWallClockToUtcIso. trade_date intentionally
+# keeps using _now_ist_ts() above: it's the NSE calendar trading day (IST
+# midnight boundary) — only the entry-time gate itself moves to UTC.
+# (_get_spot_price() no longer has an option_chain_index_spot DB fallback —
+# see _refresh_cycle_spot_prices/_get_dhan_spot_coalesced — so the legacy-IST-
+# timestamp concern that used to apply here doesn't anymore.)
 def _now_utc_ts() -> str:
     """Current UTC as ISO string: 'YYYY-MM-DDTHH:MM:SS'."""
     return _now_utc().strftime('%Y-%m-%dT%H:%M:%S')
@@ -165,6 +173,14 @@ class LiveEntryMonitor:
 
         # Track trades we've already triggered entry for (avoid double-entry)
         self._entered_trade_ids: set[str] = set()
+
+        # trade_id → monotonic timestamp when spot first went unavailable
+        # (continuously) for that trade — see _check_spot_or_timeout().
+        self._spot_missing_since: dict[str, float] = {}
+
+        # underlying → spot price, resolved once per _check_all_strategies
+        # cycle by _refresh_cycle_spot_prices() — see that method.
+        self._cycle_spot_prices: dict[str, float] = {}
 
         # Track (trade_id, option_type) pairs already pre-subscribed
         self._pre_subscribed: set[tuple] = set()
@@ -298,6 +314,8 @@ class LiveEntryMonitor:
                     f'  ({now_hhmm} IST)'
                 )
             return
+
+        self._refresh_cycle_spot_prices(trades)
 
         # entry_time is now stored as true UTC (frontend sends it converted) —
         # the gate comparison inside _process_trade needs UTC "now", separate
@@ -452,7 +470,7 @@ class LiveEntryMonitor:
         if not leg_configs:
             return []
 
-        spot = self._get_spot_price(underlying, now_ts)
+        spot = self._check_spot_or_timeout(trade, underlying, now_ts)
         if spot <= 0:
             _trace_stdout(
                 f'[ENTRY TOKEN RESOLVE] strategy={str(trade.get("name") or "")} '
@@ -599,7 +617,7 @@ class LiveEntryMonitor:
             or trade.get('ticker') or ''
         ).strip().upper()
         if underlying:
-            spot = self._get_spot_price(underlying, now_ts)
+            spot = self._check_spot_or_timeout(trade, underlying, now_ts)
             if spot <= 0:
                 _trace_stdout(
                     f'[ENTRY PENDING]  strategy={strategy_name}  '
@@ -866,33 +884,118 @@ class LiveEntryMonitor:
 
     # ── Spot price helper ─────────────────────────────────────────────────────
 
+    def _refresh_cycle_spot_prices(self, trades: list[dict]) -> None:
+        """
+        Called once per _check_all_strategies cycle (i.e. once per second,
+        NOT once per trade) — resolves every underlying this cycle's trades
+        need, in as few network calls as possible:
+          1. One get_broker_ltp_map() fetch (already in-memory, cheap) covers
+             whichever underlyings the live WS already has fresh ticks for.
+          2. Whatever's left after that (WS gap/reconnect) is resolved with
+             exactly ONE batched Dhan REST quote call
+             (_fetch_dhan_index_quotes) for every missing underlying across
+             EVERY trade/user in this cycle combined.
+        Deliberately not "one REST call per trade": _get_spot_price() used to
+        do that, and since dhan_quote_post() is rate-gated to ~1 req/sec
+        PER ACCOUNT (shared across the whole app, not per-trade), N trades
+        needing the fallback in the same second meant only the first one
+        actually got through the gate and the other N-1 kept reading 0 —
+        starving everyone but one trade every cycle. Batching means the one
+        call this cycle is allowed to make covers all of them at once.
+        """
+        underlyings: set[str] = set()
+        for trade in trades:
+            underlying = str(
+                (trade.get('strategy') or trade.get('config') or {}).get('Ticker')
+                or trade.get('ticker') or ''
+            ).strip().upper()
+            if underlying and underlying in INDEX_TOKENS:
+                underlyings.add(underlying)
+
+        self._cycle_spot_prices = {}
+        if not underlyings:
+            return
+
+        from features.broker_gateway import get_broker_ltp_map as get_ltp_map  # type: ignore
+        ltp_map = get_ltp_map()
+        missing: set[str] = set()
+        for underlying in underlyings:
+            idx_tok = INDEX_TOKENS.get(underlying)
+            kite_spot = float(ltp_map.get(str(idx_tok), 0.0)) if idx_tok else 0.0
+            if kite_spot > 0:
+                self._cycle_spot_prices[underlying] = kite_spot
+            else:
+                missing.add(underlying)
+
+        if not missing:
+            return
+        try:
+            from features.execution_socket import _fetch_dhan_index_quotes  # type: ignore
+            quotes = _fetch_dhan_index_quotes(self._db, missing)
+            for underlying, info in quotes.items():
+                val = (info or {}).get('spot_price') or (info or {}).get('ltp') or 0
+                if val:
+                    self._cycle_spot_prices[underlying] = float(val)
+        except Exception as exc:
+            log.warning('[LiveEntryMonitor] batched spot REST-quote error: %s', exc)
+
     def _get_spot_price(self, underlying: str, now_ts: str) -> float:
         """
-        Get current spot price.
-        Priority: live Kite index LTP → DB option_chain_index_spot.
+        Current spot price for `underlying`, resolved once per monitor cycle
+        by _refresh_cycle_spot_prices() (called at the top of
+        _check_all_strategies, before any trade is processed) — this just
+        reads that cycle's result. No per-trade network call here.
         """
-        from features.broker_gateway import get_broker_ltp_map as get_ltp_map  # type: ignore
+        return self._cycle_spot_prices.get(underlying.upper(), 0.0)
 
-        # 1. Try Kite index LTP (fastest, real-time)
-        idx_tok = INDEX_TOKENS.get(underlying.upper())
-        if idx_tok:
-            ltp_map = get_ltp_map()
-            kite_spot = float(ltp_map.get(str(idx_tok), 0.0))
-            if kite_spot > 0:
-                return kite_spot
+    def _check_spot_or_timeout(self, trade: dict, underlying: str, now_ts: str) -> float:
+        """
+        Same as _get_spot_price(), except a trade that gets 0 continuously
+        for SPOT_PRICE_TIMEOUT_SECONDS is auto-squared-off instead of being
+        retried forever. Both call sites (_resolve_trade_entry_tokens,
+        _take_entry) are pre-entry — no legs are open yet at this stage, so
+        square_off_trade() finds nothing to close and simply marks
+        status=SquaredOff.
+        """
+        spot = self._get_spot_price(underlying, now_ts)
+        trade_id = str(trade.get('_id') or '')
+        if spot > 0:
+            self._spot_missing_since.pop(trade_id, None)
+            return spot
 
-        # 2. Fallback: DB query
+        now_mono = time.monotonic()
+        first_seen = self._spot_missing_since.get(trade_id)
+        if first_seen is None:
+            self._spot_missing_since[trade_id] = now_mono
+            return 0.0
+        if now_mono - first_seen < SPOT_PRICE_TIMEOUT_SECONDS:
+            return 0.0
+
+        # Timed out — stop tracking (whatever happens below, we don't want
+        # to retry this trade again) and square off.
+        self._spot_missing_since.pop(trade_id, None)
+        strategy_name = str(trade.get('name') or '')
+        log.warning(
+            '[LiveEntryMonitor] trade=%s strategy=%s underlying=%s: no spot price for %ds — squaring off',
+            trade_id, strategy_name, underlying, int(SPOT_PRICE_TIMEOUT_SECONDS),
+        )
         try:
-            doc = self._db._db['option_chain_index_spot'].find_one(
-                {'underlying': underlying.upper(), 'timestamp': {'$lte': now_ts}},
-                sort=[('timestamp', -1)],
-            )
-            if doc:
-                val = doc.get('spot_price') or doc.get('close') or doc.get('ltp') or 0
-                return float(val) if val else 0.0
+            from features.trading_core import square_off_trade
+            square_off_trade(self._db, trade, now_ts)
         except Exception as exc:
-            log.warning('[LiveEntryMonitor] spot DB lookup error: %s', exc)
-
+            log.error('[LiveEntryMonitor] spot-timeout squareoff error trade=%s: %s', trade_id, exc)
+        try:
+            from features.notification_manager import record_entry_blocked
+            record_entry_blocked(
+                self._db, trade, leg_id='', reason='spot_price_timeout',
+                message=(
+                    f'{underlying} spot price unavailable for '
+                    f'{int(SPOT_PRICE_TIMEOUT_SECONDS)}s — strategy squared off'
+                ),
+                timestamp=now_ts,
+            )
+        except Exception as exc:
+            log.error('[LiveEntryMonitor] spot-timeout notify error trade=%s: %s', trade_id, exc)
         return 0.0
 
     # ── Cache reload ──────────────────────────────────────────────────────────

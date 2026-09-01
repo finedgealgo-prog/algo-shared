@@ -54,6 +54,14 @@ class _DeltaTickerManager:
         self._ticker_cache: dict[str, dict] = {}
         self._ticker_seen_at: dict[str, float] = {}
 
+        # Set on every tick (see _on_message) — lets a poller (e.g.
+        # delta_alert_checker.py) wait for the next real tick instead of a
+        # fixed sleep, the same tick-driven pattern
+        # broker_add_tick_listener/CentralTickClient gives the NSE side.
+        # Deliberately a plain Event, not a listener-list API: this class has
+        # no subscriber registry today and this is the only current consumer.
+        self.tick_event = threading.Event()
+
         # (underlying, resolved_expiry) -> symbols subscribed for that pair. Keyed per-expiry
         # (not just per-underlying) so multiple expiries of the same underlying can be watched
         # concurrently without each new ensure_subscribed() call for a different expiry
@@ -155,6 +163,7 @@ class _DeltaTickerManager:
         with self._lock:
             self._ticker_cache[symbol] = data
             self._ticker_seen_at[symbol] = now
+        self.tick_event.set()
         self._dispatch_to_live_pipeline(symbol, data)
 
     def _dispatch_to_live_pipeline(self, symbol: str, data: dict) -> None:

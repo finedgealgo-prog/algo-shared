@@ -97,6 +97,10 @@ class LegRangeMonitor:
         self._trades_cache: list[dict] = []
         self._cache_loaded_at: float = 0.0
 
+        # underlying → spot price, resolved once per _tick() cycle by
+        # _refresh_cycle_spot_prices() — see that method.
+        self._cycle_spot_prices: dict[str, float] = {}
+
     # ── Lifecycle ─────────────────────────────────────────────────────────────
 
     def start(self, loop: asyncio.AbstractEventLoop) -> None:
@@ -162,6 +166,8 @@ class LegRangeMonitor:
         except Exception as exc:
             log.exception('[LegRangeMonitor] load active cycles error: %s', exc)
             return
+
+        self._refresh_cycle_spot_prices(active_cycles)
 
         for cycle in active_cycles:
             try:
@@ -552,29 +558,60 @@ class LegRangeMonitor:
         ltp = float(ltp_map.get(str(token), 0.0))
         return ltp if ltp > 0 else None
 
-    def _get_spot_price(self, underlying: str, now_ts: str) -> float:
+    def _refresh_cycle_spot_prices(self, active_cycles: list[dict]) -> None:
+        """
+        Called once per _tick() cycle (once per second, not once per active
+        cycle) — same batching fix as live_entry_monitor.py's method of the
+        same name. Resolves every underlying this cycle's active_cycles
+        need via one get_broker_ltp_map() fetch, then whatever's still
+        missing (WS gap/reconnect) via exactly ONE batched Dhan REST quote
+        call (_fetch_dhan_index_quotes) covering every cycle/user at once —
+        not one REST call per cycle, which would only let one through
+        dhan_quote_post's shared ~1 req/sec-per-account rate gate and starve
+        the rest every second.
+        """
         from features.spot_atm_utils import KITE_INDEX_TOKENS as INDEX_TOKENS  # type: ignore
+
+        underlyings = {
+            str(cycle.get('underlying') or '').strip().upper()
+            for cycle in active_cycles
+            if str(cycle.get('underlying') or '').strip().upper() in INDEX_TOKENS
+        }
+
+        self._cycle_spot_prices = {}
+        if not underlyings:
+            return
+
         from features.broker_gateway import get_broker_ltp_map as get_ltp_map  # type: ignore
-
-        idx_tok = INDEX_TOKENS.get(underlying.upper())
-        if idx_tok:
-            ltp_map = get_ltp_map()
-            kite_spot = float(ltp_map.get(str(idx_tok), 0.0))
+        ltp_map = get_ltp_map()
+        missing: set[str] = set()
+        for underlying in underlyings:
+            idx_tok = INDEX_TOKENS.get(underlying)
+            kite_spot = float(ltp_map.get(str(idx_tok), 0.0)) if idx_tok else 0.0
             if kite_spot > 0:
-                return kite_spot
+                self._cycle_spot_prices[underlying] = kite_spot
+            else:
+                missing.add(underlying)
 
+        if not missing:
+            return
         try:
-            doc = self._db._db['option_chain_index_spot'].find_one(
-                {'underlying': underlying.upper(), 'timestamp': {'$lte': now_ts}},
-                sort=[('timestamp', -1)],
-            )
-            if doc:
-                val = doc.get('spot_price') or doc.get('close') or doc.get('ltp') or 0
-                return float(val) if val else 0.0
+            from features.execution_socket import _fetch_dhan_index_quotes  # type: ignore
+            quotes = _fetch_dhan_index_quotes(self._db, missing)
+            for underlying, info in quotes.items():
+                val = (info or {}).get('spot_price') or (info or {}).get('ltp') or 0
+                if val:
+                    self._cycle_spot_prices[underlying] = float(val)
         except Exception as exc:
-            log.warning('[LegRangeMonitor] spot DB lookup error: %s', exc)
+            log.warning('[LegRangeMonitor] batched spot REST-quote error: %s', exc)
 
-        return 0.0
+    def _get_spot_price(self, underlying: str, now_ts: str) -> float:
+        """
+        Current spot price for `underlying`, resolved once per _tick() cycle
+        by _refresh_cycle_spot_prices() — this just reads that cycle's
+        result. No per-cycle-iteration network call here.
+        """
+        return self._cycle_spot_prices.get(underlying.upper(), 0.0)
 
 
 # ─── Module-level singletons, one per scope ────────────────────────────────────

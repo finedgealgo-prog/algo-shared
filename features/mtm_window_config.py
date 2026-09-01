@@ -31,7 +31,12 @@ log = logging.getLogger(__name__)
 COLLECTION = "mtm_window_config"
 
 _DEFAULT_CONFIG = {
-    "nse": {"start_hhmm": "09:16", "end_hhmm": "15:40"},
+    # True UTC, per mtm_historical_data.py's _normalize_range_ts contract
+    # (03:45 UTC = 09:15 IST market open, 10:00 UTC = 15:30 IST close) — these
+    # HH:MM values go straight into start_dt/end_dt on /mtm/historical-data,
+    # which reads them as literal UTC, not IST. 03:46/10:10 = 09:16/15:40 IST
+    # (the +1min/+10min open/close buffer this file has always used).
+    "nse": {"start_hhmm": "03:46", "end_hhmm": "10:10"},
     # start_day_offset=-1/end_day_offset=0: previous calendar day at
     # start_hhmm through today at end_hhmm — a ~24h rolling window anchored
     # to a fixed daily boundary rather than midnight, since crypto trades
