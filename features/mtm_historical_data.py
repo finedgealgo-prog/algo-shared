@@ -32,7 +32,7 @@ Modes:
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from typing import Any
 
 log = logging.getLogger(__name__)
@@ -415,8 +415,13 @@ def _fetch_dhan_leg_historical(
             dt = candle.get("date")
             if not isinstance(dt, datetime):
                 continue
-            ist_dt = dt + timedelta(hours=5, minutes=30)  # Dhan intraday timestamps are UTC instants
-            timestamps.append(ist_dt.strftime("%Y-%m-%dT%H:%M:%S"))
+            # dt is already true UTC (candle_fetch.fetch_dhan_intraday_candles
+            # calls candles_from_dhan_response with ist_offset=False) — this
+            # module's whole contract (see _parse_candle_datetime/_normalize_range_ts
+            # docstrings, Phase D of the UTC-standardization plan) is true UTC
+            # end-to-end, so no +5:30 shift here; that used to double-convert
+            # against the frontend's own UTC->IST display conversion.
+            timestamps.append(dt.strftime("%Y-%m-%dT%H:%M:%S"))
             opens.append(float(candle.get("open") or 0.0))
             highs.append(float(candle.get("high") or 0.0))
             lows.append(float(candle.get("low") or 0.0))
@@ -603,8 +608,9 @@ def _fetch_dhan_index_historical(
             dt = candle.get("date")
             if not isinstance(dt, datetime):
                 continue
-            ist_dt = dt + timedelta(hours=5, minutes=30)  # Dhan intraday timestamps are UTC instants
-            timestamps.append(ist_dt.strftime("%Y-%m-%dT%H:%M:%S"))
+            # dt is already true UTC (ist_offset=False in candles_from_dhan_response)
+            # — see _fetch_dhan_leg_historical's comment for why no +5:30 shift here.
+            timestamps.append(dt.strftime("%Y-%m-%dT%H:%M:%S"))
             opens.append(float(candle.get("open") or 0.0))
             highs.append(float(candle.get("high") or 0.0))
             lows.append(float(candle.get("low") or 0.0))

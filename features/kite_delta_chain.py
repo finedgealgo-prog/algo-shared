@@ -11,6 +11,7 @@ delta/gamma/theta are computed from IV.
 Public API:
   fetch_and_log_delta_option_chain(...)        — log only (backward compat)
   fetch_log_and_select_delta_strike(...)       — fetch → log → select in one pass
+  synthetic_future_from_spot(...)              — cost-of-carry future estimate from spot alone
 """
 
 from __future__ import annotations
@@ -153,6 +154,39 @@ def _time_to_expiry(expiry_str: str) -> float:
         return max(_MIN_T, secs / (365.0 * 86400))
     except Exception:
         return _MIN_T
+
+
+def synthetic_future_from_spot(
+    spot_price: float, expiry_str: str, index: str = 'NIFTY',
+    r: float | None = None, q: float | None = None,
+) -> float:
+    """
+    Cost-of-carry estimate of the synthetic future from spot price alone (no
+    option chain needed) — the inverse of api.py's `_resolve_chain_reference_spot`,
+    which converts an options-derived synthetic future back to spot via
+    `synthetic_future * exp(-(r - q) * T)`. This just runs that the other way:
+
+        future = spot * exp((r - q) * T)
+
+    r defaults to _RISK_FREE_RATE, q to _DIVIDEND_YIELDS[index] (or
+    _DEFAULT_DIVIDEND_YIELD for an unlisted index).
+
+    CAVEAT — this is an approximation, not the real synthetic future. Verified
+    against this platform's own live NIFTY option-chain data (2026-08-31,
+    spot 24080.4): the true parity-based premium (ATM strike + CE ltp - PE ltp)
+    ran ~2x this formula's estimate at every expiry checked (e.g. monthly
+    expiry: actual +174.85 vs formula's +107.82). Real market basis reflects
+    live supply/demand, not a fixed assumed rate, so an ATM strike chosen off
+    this estimate can differ from one chosen off the real (options-derived)
+    synthetic future. Prefer atm_strike + ce_ltp - pe_ltp from a live chain
+    wherever that data is available; use this only when spot is all you have.
+    """
+    if spot_price <= 0:
+        return 0.0
+    T = _time_to_expiry(expiry_str)
+    r = _RISK_FREE_RATE if r is None else r
+    q = _DIVIDEND_YIELDS.get(index.upper(), _DEFAULT_DIVIDEND_YIELD) if q is None else q
+    return spot_price * math.exp((r - q) * T)
 
 
 # ── credential helper ─────────────────────────────────────────────────────────

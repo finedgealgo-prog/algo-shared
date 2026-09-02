@@ -1723,12 +1723,16 @@ def close_leg_in_db(db: MongoData, trade_id: str, leg_index: int,
     _pending_entry_queue_locks) fires reentry twice for one SL/TP hit.
     """
     from features.app_logger import log_db_write, log_db_error
+    # now_ts may be a naive UTC string (e.g. from _format_listen_timestamp);
+    # mark it explicitly UTC so the frontend's `new Date(...)` parses it as
+    # UTC instead of local time, matching the entry-side normalization above.
+    exchange_ts = now_ts if now_ts.endswith('Z') else now_ts + 'Z'
     exit_trade_payload = {
-        'trigger_timestamp': now_ts,
+        'trigger_timestamp': exchange_ts,
         'trigger_price': exit_price,
         'price': exit_price,
-        'traded_timestamp': now_ts,
-        'exchange_timestamp': now_ts,
+        'traded_timestamp': exchange_ts,
+        'exchange_timestamp': exchange_ts,
         'exit_reason': exit_reason,
     }
     if exit_iv is not None:
@@ -2804,12 +2808,16 @@ def _update_position_history_exit(
     concurrently; the update filter below is the atomic guard that lets the
     caller tell the winner from the loser and avoid double-firing reentry.
     """
+    # now_ts may be a naive UTC string (e.g. from _format_listen_timestamp);
+    # mark it explicitly UTC so the frontend's `new Date(...)` parses it as
+    # UTC instead of local time, matching entry_trade's normalization.
+    exchange_ts = now_ts if now_ts.endswith('Z') else now_ts + 'Z'
     exit_trade_payload = {
-        'trigger_timestamp': now_ts,
+        'trigger_timestamp': exchange_ts,
         'trigger_price': exit_price,
         'price': exit_price,
-        'traded_timestamp': now_ts,
-        'exchange_timestamp': now_ts,
+        'traded_timestamp': exchange_ts,
+        'exchange_timestamp': exchange_ts,
         'exit_reason': exit_reason,
     }
     if exit_iv is not None:
@@ -2833,7 +2841,7 @@ def _update_position_history_exit(
             'exit_trade':   exit_trade_payload,
             'history_type': 'position_closed',
             'status':       2,
-            'exit_timestamp': now_ts,
+            'exit_timestamp': exchange_ts,
             'last_saw_price': exit_price,
         }
         # print(f'[HIST_UPDATE][EXIT] trade={trade_id} leg={leg_id} query={_q} existing_sample={_existing}')
@@ -3427,6 +3435,7 @@ def _queue_pending_entry_feature_status(
     expiry_date: Any = None,
     token: Any = None,
     symbol: Any = None,
+    momentum_type: str = '',
     momentum_base_price: Any = None,
     momentum_target_price: Any = None,
     momentum_reference_set_at: Any = None,
@@ -3528,6 +3537,7 @@ def _queue_pending_entry_feature_status(
         'spot_at_queue': _safe_float(
             live_snapshot.get('spot_at_queue') or spot_at_queue
         ) or None,
+        'momentum_type': str(momentum_type or 'None'),
         'momentum_base_price': _safe_float(momentum_base_price) or None,
         'momentum_target_price': _safe_float(momentum_target_price) or None,
         'momentum_reference_set_at': str(momentum_reference_set_at or ''),
@@ -5187,6 +5197,20 @@ def _handle_reentry(db: MongoData, trade: dict, leg_config: dict,
                 new_leg['momentum_target_price'] = _at_cost_price
                 new_leg['momentum_reference_set_at'] = now_ts
                 new_leg['momentum_armed_notified_at'] = now_ts
+                # Direction the price must move to "return to cost": a SELL leg's
+                # SL is hit by price rising above cost, so it must come back DOWN
+                # to cost before re-entering; a BUY leg's SL is hit by price
+                # falling below cost, so it must come back UP. Without this,
+                # _is_simple_momentum_triggered's momentum_type default (missing
+                # → treated as "Up") made every SELL-leg AtCost re-entry fire
+                # immediately instead of waiting for the price to fall back —
+                # confirmed live: a SELL leg exited at 223.02 (SL) and
+                # re-entered at 223.20, 187ms later, instead of waiting for
+                # ~185.85.
+                _at_is_sell = 'sell' in str(leg_config.get('PositionType') or '').lower()
+                new_leg['momentum_type'] = (
+                    'MomentumType.PointsDown' if _at_is_sell else 'MomentumType.PointsUp'
+                )
         if strict_history_mode:
             queued = _queue_pending_entry_feature_status(
                 db, trade, reentry_id, leg_config,
@@ -5202,6 +5226,7 @@ def _handle_reentry(db: MongoData, trade: dict, leg_config: dict,
                 expiry_date=new_leg.get('expiry_date'),
                 token=new_leg.get('token'),
                 symbol=new_leg.get('symbol'),
+                momentum_type=new_leg.get('momentum_type'),
                 momentum_base_price=new_leg.get('momentum_base_price'),
                 momentum_target_price=new_leg.get('momentum_target_price'),
                 momentum_reference_set_at=new_leg.get('momentum_reference_set_at'),

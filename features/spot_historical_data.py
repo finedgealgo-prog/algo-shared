@@ -18,7 +18,7 @@ Response (same shape as mtm/historical-data):
 from __future__ import annotations
 
 import logging
-from datetime import date as _date, datetime
+from datetime import date as _date, datetime, timedelta
 
 log = logging.getLogger(__name__)
 
@@ -94,6 +94,65 @@ def _kite_candles_to_series(candles: list) -> dict:
             timestamps.append(ts)
             closes.append(float(c.get("close") or 0.0))
     return {"timestamp": timestamps, "close": closes}
+
+
+def _fetch_dhan_spot_vix(db, underlying: str, trade_date: str, candle_ts: str) -> dict:
+    """Dhan REST fallback for spot + VIX candles — mirrors _fetch_kite_spot_vix,
+    same as mtm_historical_data.py's _fetch_dhan_index_historical does for the
+    MTM/leg line (this module's Kite-only fallback was the one broker path
+    that never got a Dhan branch, leaving it silently empty whenever Dhan is
+    the active broker)."""
+    from features.broker_gateway import get_broker_credentials
+    from features.candle_fetch import fetch_dhan_intraday_candles
+    from features.mtm_historical_data import _DHAN_INDEX_TOKENS, _ensure_broker_credentials_loaded
+
+    ul = underlying.strip().upper()
+    security_id = _DHAN_INDEX_TOKENS.get(ul)
+    if not security_id:
+        log.warning("[spot_hist] no Dhan token for underlying=%s", ul)
+        return {}
+
+    _ensure_broker_credentials_loaded(db)
+    _, access_token = get_broker_credentials()
+    if not access_token:
+        log.warning("[spot_hist] Dhan access_token not configured")
+        return {}
+
+    from_dt = datetime.strptime(f"{trade_date}T09:15:00", "%Y-%m-%dT%H:%M:%S")
+    to_dt   = datetime.strptime(candle_ts,                 "%Y-%m-%dT%H:%M:%S")
+    result: dict = {}
+
+    def _to_close_series(candles: list) -> dict:
+        timestamps, closes = [], []
+        for c in candles:
+            dt = c.get("date")
+            if not isinstance(dt, datetime):
+                continue
+            ist_dt = dt + timedelta(hours=5, minutes=30)  # Dhan intraday timestamps are UTC instants
+            timestamps.append(ist_dt.strftime("%Y-%m-%dT%H:%M:%S"))
+            closes.append(float(c.get("close") or 0.0))
+        return {"timestamp": timestamps, "close": closes}
+
+    try:
+        spot_candles = fetch_dhan_intraday_candles(access_token, security_id, "IDX_I", "INDEX", "1", from_dt, to_dt)
+        series = _to_close_series(spot_candles)
+        if series["timestamp"]:
+            result[f"SPOT_{ul}"] = series
+            log.info("[spot_hist] Dhan spot %s rows=%d", ul, len(series["timestamp"]))
+    except Exception as exc:
+        log.warning("[spot_hist] Dhan spot fetch error underlying=%s: %s", ul, exc)
+
+    vix_security_id = _DHAN_INDEX_TOKENS.get("INDIA_VIX")
+    try:
+        vix_candles = fetch_dhan_intraday_candles(access_token, vix_security_id, "IDX_I", "INDEX", "1", from_dt, to_dt)
+        vix_series = _to_close_series(vix_candles)
+        if vix_series["timestamp"]:
+            result[VIX_TOKEN] = vix_series
+            log.info("[spot_hist] Dhan VIX rows=%d", len(vix_series["timestamp"]))
+    except Exception as exc:
+        log.warning("[spot_hist] Dhan VIX fetch error: %s", exc)
+
+    return result
 
 
 def _fetch_kite_spot_vix(underlying: str, trade_date: str, candle_ts: str) -> dict:
@@ -213,7 +272,11 @@ def _fetch_spot_range(
         return result
 
     trade_date = from_ts[:10]
-    kite_result = _fetch_kite_spot_vix(underlying, trade_date, to_ts)
+    from features.broker_gateway import _active_broker  # type: ignore
+    if _active_broker() == "dhan":
+        kite_result = _fetch_dhan_spot_vix(db, underlying, trade_date, to_ts)
+    else:
+        kite_result = _fetch_kite_spot_vix(underlying, trade_date, to_ts)
     if not has_spot:
         for key, series in kite_result.items():
             if key != VIX_TOKEN:
