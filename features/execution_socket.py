@@ -2927,9 +2927,23 @@ def _resolve_quote_first_option_price(
             pass
         return _safe_float(fallback_price)
 
-    # For Dhan broker: use REST quotes directly (WebSocket and historical data can be stale)
+    # Socket-first for exits: the caller (SL/TP tick check, exit_time
+    # force-exit — see this function's call sites) has already read a
+    # genuinely fresh WS-sourced price into fallback_price before calling
+    # this. A normal exit must use socket LTP, never the Dhan Quote API —
+    # trust it immediately instead of re-resolving via REST on every tick.
+    _fresh_fallback = _safe_float(fallback_price)
+    if _fresh_fallback > 0:
+        return _fresh_fallback
+
+    # fallback_price wasn't available (caller's own WS read came up empty) —
+    # try a direct WS lookup (no staleness cutoff; any last tick beats a
+    # Quote API call for an exit) before falling through to the historical
+    # chain-doc fallback below. No REST call anywhere in this branch — an
+    # unpriced exit here falls through to that downstream fallback instead
+    # of hitting Dhan's rate-gated quote endpoint.
     try:
-        from features.broker_gateway import _active_broker, get_broker_rest_quotes  # type: ignore
+        from features.broker_gateway import _active_broker, broker_ticker_manager  # type: ignore
         if _active_broker() == 'dhan':
             leg_token = str(leg.get('token') or '').strip()
             ws_seg    = str(leg.get('ws_segment') or 'NSE_FNO')
@@ -2985,13 +2999,10 @@ def _resolve_quote_first_option_price(
             # prefer real Dhan token, fall back to leg token
             use_token = dhan_token or leg_token
             if use_token:
-                try:
-                    quotes = get_broker_rest_quotes([use_token], db._db, {use_token: dhan_ws_seg})
-                    ltp = _safe_float((quotes.get(use_token) or {}).get('ltp'))
-                    if ltp > 0:
-                        return ltp
-                except Exception as _e:
-                    debug_print(f'[EXIT_TOKEN_DEBUG] REST error: {_e}')
+                ws_ltp = _safe_float(broker_ticker_manager.ltp_map.get(str(use_token)))
+                if ws_ltp > 0:
+                    debug_print(f'[EXIT_ORDER] type=LIMIT market_source=WS_DIRECT token={use_token} ltp={ws_ltp}')
+                    return ws_ltp
     except Exception:
         pass
 
@@ -8394,9 +8405,7 @@ def _fetch_dhan_broker_option_positions(
     import time as _prof_time
     _prof_t0 = _prof_time.perf_counter()
     def _prof(label: str) -> None:
-        # print(f"[POSITIONS_PROFILE] {label}: {_prof_time.perf_counter() - _prof_t0:.3f}s elapsed")
-
-        pass
+        print(f"[POSITIONS_PROFILE] {label}: {_prof_time.perf_counter() - _prof_t0:.3f}s elapsed", flush=True)
     raw_db = db._db if hasattr(db, '_db') else db
     broker_status: list[dict] = []
     normalized_selected_broker_id = str(selected_broker_id or '').strip()
@@ -8832,7 +8841,16 @@ def _fetch_dhan_broker_option_positions(
     rest_quote_map: dict[str, dict] = {}
     if ws_segment_by_token:
         try:
-            rest_quote_map = _get_broker_rest_quotes(list(ws_segment_by_token.keys()), raw_db, ws_segment_by_token)
+            # blocking=False — this is a read-only positions/P&L display call,
+            # not a trade-entry decision, so it must answer fast even with a
+            # slightly-stale LTP rather than pay the blocking-retry cost (up
+            # to ~4s, see get_broker_rest_quotes' docstring) synchronously on
+            # every poll. Missing tokens still get fetched, just on a
+            # background thread that warms the shared quote cache for the
+            # next poll instead of blocking this one.
+            rest_quote_map = _get_broker_rest_quotes(
+                list(ws_segment_by_token.keys()), raw_db, ws_segment_by_token, blocking=False,
+            )
         except Exception as exc:
             log.debug("dhan broker rest quote prefetch error: %s", exc)
     _prof("after get_broker_rest_quotes")

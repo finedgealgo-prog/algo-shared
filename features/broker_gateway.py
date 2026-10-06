@@ -269,6 +269,63 @@ _REST_QUOTE_CACHE_TTL = 3.0  # seconds — avoid 429 rate limit
 # real price is always a better fallback than 0.
 _LAST_GOOD_QUOTE: dict[str, dict] = {}
 
+# Serializes the ACTUAL Dhan /marketfeed/quote send (the network round trip,
+# not the cheap WS/cache pre-checks before it) so at most one thread is ever
+# inside a Dhan REST dispatch **for a given Dhan account** at a time.
+# wait_for_dhan_slot's Mongo-backed clock already spaces calls ~1.05s apart
+# per account, but two threads that both decide "I need to fetch" within the
+# same tick (confirmed live: async_entry_engine.py and execution_socket.py
+# both evaluating the same fast-forward leg, each independently calling
+# fetch_full_chain -> here) each waited for a slot and then BOTH sent —
+# Dhan's per-account rate limit is real-time on their side, not just "one
+# call per this process's clock", so two callers each honestly waiting for
+# *their own* slot can still land two sends close enough together to both
+# 429. Taking this lock before dispatch, and re-checking `missing` against
+# _LAST_GOOD_QUOTE/_REST_QUOTE_CACHE right after acquiring it (see
+# get_broker_rest_quotes), turns that race into: the second caller either
+# reuses what the first one just fetched for free, or — for a genuinely
+# disjoint token set — still only ever sends after the first one's dispatch
+# has fully returned, never overlapping it.
+#
+# Keyed per Dhan account (client_id via _dhan_gate_id), NOT a single global
+# lock — this platform serves many users, each with their own Dhan account;
+# a single global lock would serialize User A's dispatch behind User B's
+# even though they share no real rate limit (same reasoning as
+# _dhan_gate_id's own per-account design below). A prior version of this
+# lock was global and is the one thing in this comment history that was
+# actually wrong for a multi-user deployment — fixed here.
+_DHAN_QUOTE_SEND_LOCKS: dict[str, threading.Lock] = {}
+_DHAN_QUOTE_SEND_LOCKS_META = threading.Lock()
+
+
+def _get_dhan_send_lock(client_id: str = "") -> threading.Lock:
+    gid = _dhan_gate_id(client_id)
+    with _DHAN_QUOTE_SEND_LOCKS_META:
+        lock = _DHAN_QUOTE_SEND_LOCKS.get(gid)
+        if lock is None:
+            lock = threading.Lock()
+            _DHAN_QUOTE_SEND_LOCKS[gid] = lock
+        return lock
+
+
+# Full parsed Dhan /marketfeed/quote payload per token — ltp/oi/volume/prev_close
+# AND the full multi-level depth (with quantity), all from ONE response, since
+# Dhan returns all of it together already (see _dispatch_dhan_quotes_full).
+# Shared by every caller that needs ANY of that data (chain-building LTP callers
+# via get_broker_rest_quotes, MPP bid/ask-with-quantity callers via
+# DhanAdapter.quote() in dhan_broker.py) so a token fetched for one purpose is
+# immediately free for the other — previously these were two separate REST
+# dispatch paths with no shared cache at all.
+_FULL_QUOTE_CACHE: dict[str, tuple[float, dict]] = {}  # token -> (epoch, full_quote)
+_FULL_QUOTE_CACHE_TTL = _REST_QUOTE_CACHE_TTL  # same freshness window as the ltp/oi-only cache
+
+# Per-account in-flight registry: a token already being fetched by another
+# thread attaches to that fetch's Event instead of triggering its own — the
+# leader/follower pattern _get_dhan_spot_coalesced (execution_socket.py) uses
+# for spot quotes, applied here to option-chain/MPP quote tokens.
+_FULL_QUOTE_INFLIGHT: dict[str, dict[str, threading.Event]] = {}  # client_id -> {token: Event}
+_FULL_QUOTE_INFLIGHT_META = threading.Lock()
+
 # ── Global Dhan /marketfeed/quote rate gate ───────────────────────────────────
 # This app has *several* independent callers of Dhan's quote endpoint —
 # get_broker_rest_quotes() below, api.py's _fetch_dhan_market_data() (option
@@ -446,11 +503,25 @@ def get_broker_rest_quotes(
     db,
     ws_segments: dict[str, str] | None = None,
     handicap_ms: float = 0.0,
+    blocking: bool = True,
 ) -> dict[str, dict]:
     """
     Return {token_str: {"ltp": float, "oi": int}} using:
       - Dhan WS ltp_map / oi_map where available
       - Dhan REST /marketfeed/quote fallback for missing tokens
+
+    blocking: True (default) is unchanged behavior for every existing caller
+    (trade entry, chain building) — a caller that needs to guarantee it has
+    real data before acting waits for the REST dispatch (rate-gate wait +
+    up to 4 retries on a 429). False is for read-only display callers (e.g.
+    the positions-list API) that must answer fast even with slightly-stale
+    LTP: it never sends a synchronous REST call from this invocation — it
+    returns immediately with whatever WS ticks / _LAST_GOOD_QUOTE / the
+    short REST cache already have, and fires the actual REST dispatch on a
+    background thread purely to warm those shared caches for the *next*
+    call. Without this, a positions page with several open positions on
+    tokens Dhan hasn't rate-gate-freed yet was paying the full blocking-
+    retry cost (up to ~4s) synchronously on every single poll.
       - Handles both NSE_FNO and BSE_FNO (SENSEX/BANKEX)
     Kite: returns {} (caller uses kite_quote_map for LTP+OI).
     """
@@ -520,6 +591,8 @@ def get_broker_rest_quotes(
 
     # REST fallback for tokens missing LTP (BSE_FNO never gets WS ticks after hours)
     missing = [t for t in token_ids if t not in result or result[t]["ltp"] == 0]
+    print(f'[DEBUG TRACE] get_broker_rest_quotes tokens={len(token_ids)} ws_populated={len(result)} '
+          f'missing_after_ws={len(missing)} not_subscribed={len(_not_subscribed)}', flush=True)
 
     _segs = ws_segments or {}
 
@@ -540,6 +613,7 @@ def get_broker_rest_quotes(
             pass
 
     if not missing:
+        print('[DEBUG TRACE] get_broker_rest_quotes nothing missing after WS pass — returning', flush=True)
         return _fill_last_good(result)
 
     # Serve from REST cache to avoid 429 rate limit
@@ -552,10 +626,67 @@ def get_broker_rest_quotes(
             result[t] = cached[1]
         else:
             still_missing.append(t)
+    print(f'[DEBUG TRACE] get_broker_rest_quotes REST-cache filled {len(missing) - len(still_missing)}/{len(missing)}, '
+          f'still_missing={len(still_missing)}', flush=True)
     missing = still_missing
 
     if not missing:
         return _fill_last_good(result)
+
+    def _locked_dispatch(_missing: list[str]) -> None:
+        # Delegates to the shared coalescing dispatcher (see
+        # _dispatch_dhan_quotes_full's docstring) — this is what lets a
+        # DhanAdapter.quote() (MPP depth) call for the same token, arriving
+        # around the same moment, reuse this fetch instead of firing its own
+        # separate Dhan REST call.
+        _dispatch_dhan_quotes_full(_missing, ws_segments, db, handicap_ms, result)
+
+    if not blocking:
+        # Fire-and-forget: warm _LAST_GOOD_QUOTE/_REST_QUOTE_CACHE for the
+        # *next* call, but this call answers now with whatever's already
+        # available (WS ticks / last-good / short REST cache) — a read-only
+        # display caller (positions list) must not pay the blocking-retry
+        # cost (up to ~4s, see dhan_quote_post_blocking's retry loop) on
+        # every single poll just because a handful of its tokens haven't
+        # been priced by Dhan's rate-gated REST endpoint yet.
+        print(f'[DEBUG TRACE] get_broker_rest_quotes blocking=False — returning now with best-effort '
+              f'data, dispatching {len(missing)} tokens on a background thread', flush=True)
+        threading.Thread(
+            target=_locked_dispatch, args=(missing,), daemon=True, name='dhan_quote_bg_dispatch',
+        ).start()
+        return _fill_last_good(result)
+
+    _locked_dispatch(missing)
+
+    result = _fill_last_good(result)
+    still_unpriced = [t for t in token_ids if not result.get(t, {}).get("ltp")]
+    if still_unpriced:
+        from features.telegram_notifier import notify_admin
+        notify_admin(
+            'ltp_fetch_error',
+            f'{len(still_unpriced)} token(s) have no LTP after REST fallback and no cached last-good price',
+            {'tokens': ','.join(still_unpriced[:10])},
+        )
+    return result
+
+
+def _dispatch_dhan_quotes(
+    missing: list[str],
+    ws_segments: dict[str, str] | None,
+    db,
+    handicap_ms: float,
+    result: dict[str, dict],
+) -> None:
+    """
+    Actual Dhan /marketfeed/quote REST dispatch for tokens with no fresher
+    source. Extracted from get_broker_rest_quotes so it can be called only
+    while the caller holds the per-account lock from _get_dhan_send_lock() —
+    see _DHAN_QUOTE_SEND_LOCKS' docstring for why, and _dispatch_dhan_quotes_full
+    for the coalescing wrapper that's now the intended entry point. Mutates
+    `result` in place; the caller reads it back from its own reference, so
+    this returns nothing.
+    """
+    _segs = ws_segments or {}
 
     # Group by segment dynamically (not just NSE_FNO/BSE_FNO) so a caller can
     # fold IDX_I (index/spot) tokens into this same batch — one Dhan REST call
@@ -571,7 +702,7 @@ def get_broker_rest_quotes(
         access_token = str(cfg.get("access_token") or "").strip()
         client_id    = str(cfg.get("user_id") or cfg.get("dhan_client_id") or "").strip()
         if not access_token:
-            return _fill_last_good(result)
+            return
 
         def _to_int(tok: str) -> int | None:
             """Strip exchange prefix and convert to int: 'NSE_54808' → 54808."""
@@ -599,17 +730,31 @@ def get_broker_rest_quotes(
         _max_len = max((len(ids) for ids in missing_by_segment.values()), default=0)
         _num_batches = (_max_len + _BATCH - 1) // _BATCH if _max_len else 0
 
-        # Tokens never seen before (just-warmed chain, e.g. a newly opened
-        # expiry tab) have no _LAST_GOOD_QUOTE to fall back on — for them a
-        # skipped call means this row renders ltp=0 to the user, not "serve
-        # slightly-stale cache". A steady-state refresh for already-known
-        # tokens can safely skip-on-busy (WS/cache already has a real price),
-        # but the first-ever fetch for a chain must wait for its rate-gate
-        # slot instead of giving up, same reasoning as dhan_quote_post_blocking's
+        # Tokens with no _LAST_GOOD_QUOTE fallback yet — for them a skipped
+        # call means this row renders ltp=0 to the user, not "serve slightly-
+        # stale cache". A steady-state refresh for already-known tokens can
+        # safely skip-on-busy (WS/cache already has a real price), but the
+        # first-ever fetch for a chain must wait for its rate-gate slot
+        # instead of giving up, same reasoning as dhan_quote_post_blocking's
         # docstring. Without this, switching to a rarely-viewed expiry while
         # another chain is actively polling (and thus usually holding the
         # shared 1-req/sec slot) reliably lost the race and showed ltp=0.
-        _has_never_seen = bool(set(missing) & set(_not_subscribed))
+        #
+        # Checked against _LAST_GOOD_QUOTE, NOT the subscription-marker sets
+        # (_not_subscribed / chain_subscribed_tokens) — option_leg_prewarm.py
+        # and dhan_ticker's index-chain prewarm mark a token "subscribed" the
+        # moment warm_chain_tokens() is called, well before any real WS tick
+        # has actually arrived for it. A "subscribed but never ticked" token
+        # (routine for SENSEX's less-liquid strikes, especially while the
+        # main/chain WS connection is mid-reconnect) used to read as "already
+        # seen" here and take the skip-on-busy path — so a single busy rate-
+        # gate moment left it at ltp=0 with nothing to fall back on, exactly
+        # like a genuinely never-seen token, just without the guaranteed-wait
+        # protection this check exists to give it.
+        _has_never_seen = any(t not in _LAST_GOOD_QUOTE for t in missing)
+        print(f'[DEBUG TRACE] get_broker_rest_quotes missing={len(missing)} num_batches={_num_batches} '
+              f'has_never_seen={_has_never_seen} (blocking={"yes" if _has_never_seen else "no (skip-on-busy)"}) '
+              f'segments={list(missing_by_segment.keys())}', flush=True)
 
         for _batch_idx in range(_num_batches):
             req_body: dict = {
@@ -623,11 +768,39 @@ def get_broker_rest_quotes(
             if not req_body:
                 continue
 
-            resp = (
-                dhan_quote_post_blocking(req_body, access_token, client_id, timeout=10.0, handicap_ms=handicap_ms)
-                if _has_never_seen
-                else dhan_quote_post(req_body, access_token, client_id, timeout=10.0)
-            )
+            # For the blocking (never-seen) path, a 429 here means OUR gate
+            # thought a slot was free but Dhan's own server-side limit disagreed
+            # — routinely the case when this process's Mongo-backed clock
+            # (_claim_dhan_slot) isn't the same Mongo another process sharing
+            # this same Dhan account (client_id) is coordinating against, e.g.
+            # a local dev run pointed at local Mongo while production is live
+            # against the identical Dhan account via its own Mongo's gate. The
+            # two gates can't see each other, so a 429 from Dhan itself is the
+            # only real signal — retry with a fresh wait instead of accepting
+            # defeat, since "blocking" is supposed to guarantee eventual data,
+            # not just guarantee we called wait_for_dhan_slot once.
+            _max_attempts = 4 if _has_never_seen else 1
+            resp = None
+            for _attempt in range(_max_attempts):
+                print(f'[DEBUG TRACE] get_broker_rest_quotes batch={_batch_idx} attempt={_attempt + 1}/{_max_attempts} '
+                      f'calling {"dhan_quote_post_blocking" if _has_never_seen else "dhan_quote_post"} '
+                      f'req_ids={sum(len(v) for v in req_body.values())}', flush=True)
+                resp = (
+                    dhan_quote_post_blocking(req_body, access_token, client_id, timeout=10.0, handicap_ms=handicap_ms)
+                    if _has_never_seen
+                    else dhan_quote_post(req_body, access_token, client_id, timeout=10.0)
+                )
+                if resp is not None and resp.status_code == 200:
+                    break
+                if resp is None:
+                    print(f'[DEBUG TRACE] get_broker_rest_quotes batch={_batch_idx} attempt={_attempt + 1} resp=None '
+                          f'(rate-gate busy, skip-on-busy call)', flush=True)
+                    break
+                print(f'[DEBUG TRACE] get_broker_rest_quotes batch={_batch_idx} attempt={_attempt + 1} '
+                      f'resp.status_code={resp.status_code} body={resp.text[:200]!r}', flush=True)
+                if _has_never_seen and _attempt + 1 < _max_attempts:
+                    time.sleep(_DHAN_QUOTE_MIN_INTERVAL)
+
             if resp is None:
                 # Globally throttled — some other caller in this process hit
                 # Dhan within the last ~1.05s. Remaining batches (if any)
@@ -635,12 +808,15 @@ def get_broker_rest_quotes(
                 # than spin through them for nothing — they, and this one,
                 # fall back to last-good below; a later refresh cycle picks
                 # up wherever this one left off.
+                print(f'[DEBUG TRACE] get_broker_rest_quotes batch={_batch_idx} giving up (resp=None) '
+                      f'— breaking, remaining tokens stay ltp=0/last-good', flush=True)
                 break
 
+            print(f'[DEBUG TRACE] get_broker_rest_quotes batch={_batch_idx} final resp.status_code={resp.status_code}', flush=True)
             if resp.status_code == 200:
                 raw = resp.json()
                 data = raw.get("data") or raw
-                _rest_epoch = _tc.time()
+                _rest_epoch = time.time()
                 for exch in req_body.keys():
                     for tok, v in (data.get(exch) or {}).items():
                         if not isinstance(v, dict):
@@ -695,6 +871,24 @@ def get_broker_rest_quotes(
                         }
                         for _key in (tok_str, _numeric_to_original.get(tok_str, tok_str)):
                             _REST_DEPTH_CACHE[_key] = (_rest_epoch, _depth_entry)
+                        # Full-fidelity shared cache — MULTI-level depth (with
+                        # quantity per level), not just top-of-book, since MPP's
+                        # _walk_depth_for_qty (live_order_manager.py) needs to
+                        # walk past level 0 for an order bigger than the best
+                        # price alone covers. This is the same Dhan response
+                        # get_broker_rest_quotes already paid for — DhanAdapter.
+                        # quote() (dhan_broker.py) reads this cache instead of
+                        # making its own separate REST call for the same token.
+                        _full_entry = {
+                            "ltp": ltp, "oi": oi, "volume": vol,
+                            "prev_close": float((v.get("ohlc") or {}).get("close") or 0),
+                            "depth": {
+                                "buy":  [{"price": float(lvl.get("price") or 0), "quantity": int(lvl.get("quantity") or 0)} for lvl in _buy_levels if float(lvl.get("price") or 0) > 0],
+                                "sell": [{"price": float(lvl.get("price") or 0), "quantity": int(lvl.get("quantity") or 0)} for lvl in _sell_levels if float(lvl.get("price") or 0) > 0],
+                            },
+                        }
+                        for _key in (tok_str, _numeric_to_original.get(tok_str, tok_str)):
+                            _FULL_QUOTE_CACHE[_key] = (_rest_epoch, _full_entry)
             else:
                 # Most commonly a 429 — Dhan rate-limits /marketfeed/quote to
                 # roughly 1 req/sec per account, and any other open page/tab
@@ -706,18 +900,109 @@ def get_broker_rest_quotes(
         import logging
         logging.getLogger(__name__).warning("[BROKER REST QUOTES] %s", exc)
         from features.telegram_notifier import notify_admin
-        notify_admin('ltp_fetch_error', f'get_broker_rest_quotes Dhan REST call failed: {exc}')
+        notify_admin('ltp_fetch_error', f'_dispatch_dhan_quotes Dhan REST call failed: {exc}')
 
-    result = _fill_last_good(result)
-    still_unpriced = [t for t in token_ids if not result.get(t, {}).get("ltp")]
-    if still_unpriced:
-        from features.telegram_notifier import notify_admin
-        notify_admin(
-            'ltp_fetch_error',
-            f'{len(still_unpriced)} token(s) have no LTP after REST fallback and no cached last-good price',
-            {'tokens': ','.join(still_unpriced[:10])},
-        )
-    return result
+
+def _dhan_client_id_from_config(db) -> str:
+    """Same account-resolution _dispatch_dhan_quotes already does internally —
+    duplicated here (cheap Mongo find_one) only so the in-flight registry /
+    send-lock keys are known BEFORE we decide whether to dispatch at all."""
+    try:
+        cfg = db["kite_market_config"].find_one({"broker": "dhan", "enabled": True}) or {}
+        return str(cfg.get("user_id") or cfg.get("dhan_client_id") or "").strip()
+    except Exception:
+        return ""
+
+
+def _dispatch_dhan_quotes_full(
+    missing: list[str],
+    ws_segments: dict[str, str] | None,
+    db,
+    handicap_ms: float,
+    result: dict[str, dict],
+    client_id: str = "",
+) -> None:
+    """
+    Coalescing entry point for the Dhan /marketfeed/quote dispatch — the ONE
+    place every caller (get_broker_rest_quotes' LTP path, DhanAdapter.quote()'s
+    bid/ask-with-quantity path) should go through instead of dispatching HTTP
+    on their own. Mutates `result` in place with {"ltp","oi"} shape (matching
+    _dispatch_dhan_quotes' existing contract) — callers that need the full
+    depth read it back from _FULL_QUOTE_CACHE after this returns.
+
+    Coalescing: a token another thread is already fetching (registered in
+    _FULL_QUOTE_INFLIGHT[client_id]) is not re-requested here — this call
+    waits on that fetch's Event and reads its result instead of dispatching a
+    duplicate. Tokens nobody is currently fetching are claimed by this call
+    (registered before _dispatch_dhan_quotes actually sends anything), so any
+    other thread asking for the same token while this dispatch is in flight
+    attaches to it rather than firing its own — this is what lets an MPP
+    order's depth need and a chain-build's LTP need for the identical token,
+    arriving milliseconds apart, collapse into one real REST call.
+    """
+    client_id = client_id or _dhan_client_id_from_config(db)
+    _now = time.time()
+    to_claim: list[str] = []
+    wait_on: dict[str, threading.Event] = {}
+
+    with _FULL_QUOTE_INFLIGHT_META:
+        inflight_for_account = _FULL_QUOTE_INFLIGHT.setdefault(client_id, {})
+        for t in missing:
+            cached = _FULL_QUOTE_CACHE.get(t)
+            if cached and (_now - cached[0]) < _FULL_QUOTE_CACHE_TTL:
+                result[t] = {"ltp": cached[1].get("ltp", 0), "oi": cached[1].get("oi", 0)}
+                print(f'[QUOTE_REUSE] token={t} source=FULL_QUOTE_CACHE', flush=True)
+                continue
+            existing_event = inflight_for_account.get(t)
+            if existing_event is not None:
+                wait_on[t] = existing_event
+                continue
+            ev = threading.Event()
+            inflight_for_account[t] = ev
+            to_claim.append(t)
+
+    if wait_on:
+        print(f'[QUOTE_INFLIGHT_REUSE] client={client_id or "-"} tokens={len(wait_on)}', flush=True)
+        for t, ev in wait_on.items():
+            ev.wait(timeout=15.0)
+            cached = _FULL_QUOTE_CACHE.get(t)
+            if cached:
+                result[t] = {"ltp": cached[1].get("ltp", 0), "oi": cached[1].get("oi", 0)}
+            else:
+                last_good = _LAST_GOOD_QUOTE.get(t)
+                if last_good:
+                    result[t] = last_good
+
+    if not to_claim:
+        return
+
+    try:
+        with _get_dhan_send_lock(client_id):
+            # Re-check under the lock — the claim above dedupes against other
+            # threads racing this same function; the lock is the actual
+            # serialization point for the real HTTP send (see
+            # _DHAN_QUOTE_SEND_LOCKS' docstring).
+            _lock_now = time.time()
+            still_missing = [
+                t for t in to_claim
+                if not ((c := _FULL_QUOTE_CACHE.get(t)) and (_lock_now - c[0]) < _FULL_QUOTE_CACHE_TTL)
+            ]
+            if still_missing:
+                print(f'[QUOTE_BATCH] client={client_id or "-"} requested_tokens={len(still_missing)} '
+                      f'original={len(missing)} unique={len(to_claim) + len(wait_on)}', flush=True)
+                _dispatch_dhan_quotes(still_missing, ws_segments, db, handicap_ms, result)
+            for t in to_claim:
+                if t not in result:
+                    cached = _FULL_QUOTE_CACHE.get(t)
+                    if cached:
+                        result[t] = {"ltp": cached[1].get("ltp", 0), "oi": cached[1].get("oi", 0)}
+    finally:
+        with _FULL_QUOTE_INFLIGHT_META:
+            inflight_for_account = _FULL_QUOTE_INFLIGHT.get(client_id) or {}
+            for t in to_claim:
+                ev = inflight_for_account.pop(t, None)
+                if ev is not None:
+                    ev.set()
 
 
 _REST_DEPTH_CACHE: dict[str, tuple[float, dict]] = {}  # token → (epoch, {"bid","ask","prev_close"})

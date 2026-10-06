@@ -22,7 +22,7 @@ from datetime import date
 from pymongo import MongoClient
 
 MONGO_URI = "mongodb://admin:finedgealgo0210@localhost:27017/?authSource=admin"
-TOKENS_URL = "http://127.0.0.1:8000/algo/get_active_tokens/ALL"
+TOKENS_URL = "http://127.0.0.1:8010/algo/get_active_tokens/ALL"
 LOG = "[daily-active-tokens-refresh]"
 
 

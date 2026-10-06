@@ -275,6 +275,28 @@ async def list_chart_alerts(
         return {"status": "error", "message": str(exc)}
 
 
+def _invalidate_crypto_alert_cache(symbol: str | None) -> None:
+    """Best-effort cache-bust for simulator/delta_alert_checker.py's
+    per-underlying in-memory alert cache, so a crypto alert create/update/
+    delete is visible to the live tick hot path immediately instead of
+    waiting out its TTL. This router is mounted from algo.simulator,
+    algo.trade AND algo.scanner (see each service's *_main.py), but that
+    checker module only exists in the algo.simulator process — the import
+    is lazy and best-effort so this is a silent no-op everywhere else, and
+    on any failure here (never expected to raise otherwise) the alert save/
+    delete above has already completed regardless."""
+    if not symbol:
+        return
+    try:
+        from simulator.delta_alert_checker import invalidate_alert_cache
+    except ImportError:
+        return
+    try:
+        invalidate_alert_cache(symbol)
+    except Exception:
+        pass
+
+
 @router.put("/alerts/{alert_id}")
 async def save_chart_alert(
     alert_id: str,
@@ -423,6 +445,7 @@ async def save_chart_alert(
             {"$set": doc},
             upsert=True,
         )
+        _invalidate_crypto_alert_cache(normalized_symbol)
         return {"status": "success", "updated_at": now_str}
     except HTTPException:
         raise
@@ -437,7 +460,9 @@ async def delete_chart_alert(
 ) -> dict:
     try:
         user_id = _get_required_user_id(current_user)
-        _tv_alerts_col.delete_one({"id": alert_id, "user_id": user_id})
+        deleted = _tv_alerts_col.find_one_and_delete({"id": alert_id, "user_id": user_id})
+        if deleted:
+            _invalidate_crypto_alert_cache(deleted.get("symbol"))
         return {"status": "success"}
     except HTTPException:
         raise

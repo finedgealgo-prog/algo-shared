@@ -165,6 +165,7 @@ class _DeltaTickerManager:
             self._ticker_seen_at[symbol] = now
         self.tick_event.set()
         self._dispatch_to_live_pipeline(symbol, data)
+        self._dispatch_to_alert_engine(symbol, data)
 
     def _dispatch_to_live_pipeline(self, symbol: str, data: dict) -> None:
         """
@@ -224,6 +225,40 @@ class _DeltaTickerManager:
             )
         except Exception:
             log.debug("[DeltaWS] live-pipeline dispatch failed symbol=%s", symbol, exc_info=True)
+
+    def _dispatch_to_alert_engine(self, symbol: str, data: dict) -> None:
+        """Feeds this tick into the crypto signal/alert engine's token-routed
+        hot path (simulator/delta_alert_checker.py's on_underlying_tick) —
+        the "Market WebSocket Tick -> Token Router" entry point from the
+        low-CPU signal-engine design: this call only ever evaluates the ONE
+        underlying that just ticked, never every crypto alert in the system.
+
+        Only the {UNDERLYING}USD spot-index ticker carries spot_price — the
+        same price delta_alert_checker.py's alerts are evaluated against
+        (see that module's own run_cycle) — so this is a no-op for every
+        individual option-contract ticker symbol.
+
+        Best-effort/isolated for the same reason _dispatch_to_live_pipeline
+        above is: must never break tick caching (already committed by the
+        time this runs) or crash the WS receive loop."""
+        try:
+            if not symbol.endswith("USD"):
+                return
+            underlying = symbol[:-3]
+            spot = data.get("spot_price")
+            if not spot:
+                return
+            spot = float(spot)
+            if spot <= 0:
+                return
+
+            from simulator.delta_alert_checker import CRYPTO_UNDERLYINGS, on_underlying_tick
+
+            if underlying not in CRYPTO_UNDERLYINGS:
+                return
+            on_underlying_tick(underlying, spot, time.time() * 1000)
+        except Exception:
+            log.debug("[DeltaWS] alert-engine dispatch failed symbol=%s", symbol, exc_info=True)
 
     def _on_error(self, ws, error) -> None:
         log.warning("[DeltaWS] error: %s", error)

@@ -429,16 +429,21 @@ def _fetch_full_chain_from_dhan(
     # every chain fetch — verified byte-identical against the direct query
     # across 3000+ live docs before switching (see active_option_tokens_cache.py).
     contracts: list[dict] = []
+    print(f'[DEBUG TRACE] fetch_full_chain leg={leg_id} underlying={underlying} expiry={expiry} '
+          f'spot_price={spot_price} strike_window={strike_window} compute_greeks={compute_greeks}', flush=True)
     try:
         from features.active_option_tokens_cache import get_contracts as _get_cached_contracts  # type: ignore
         contracts = _get_cached_contracts(
             db, str(underlying or '').strip().upper(), str(expiry or "").strip()[:10], broker='dhan',
         )
     except Exception as exc:
+        print(f'[DEBUG TRACE] leg={leg_id} active_option_tokens_cache EXCEPTION: {exc}', flush=True)
         log.warning('[DHAN CHAIN] leg=%s active_option_tokens error: %s', leg_id, exc)
     _dlap(f'mongo_contracts_query (found {len(contracts)})')
+    print(f'[DEBUG TRACE] leg={leg_id} contracts from active_option_tokens count={len(contracts)}', flush=True)
 
     if not contracts:
+        print(f'[DEBUG TRACE] leg={leg_id} NO CONTRACTS underlying={underlying} expiry={expiry} — returning empty chain', flush=True)
         log.warning('[DHAN CHAIN] leg=%s no contracts found underlying=%s expiry=%s',
                     leg_id, underlying, expiry)
         return {'CE': [], 'PE': []}
@@ -509,6 +514,8 @@ def _fetch_full_chain_from_dhan(
     # sequential, right after.)
     from features.broker_gateway import get_broker_rest_quotes, get_broker_ws_depth, get_broker_rest_depth  # type: ignore
 
+    print(f'[DEBUG TRACE] leg={leg_id} calling get_broker_rest_quotes for {len(all_tok_ids)} tokens '
+          f'segments={sorted(set(ws_segments.values()))}', flush=True)
     broker_quotes: dict[str, dict] = {}
     broker_depth: dict[str, dict] = {}
     with ThreadPoolExecutor(max_workers=2) as _pool:
@@ -517,14 +524,17 @@ def _fetch_full_chain_from_dhan(
         try:
             broker_quotes = _fut_quotes.result()
         except Exception as exc:
+            print(f'[DEBUG TRACE] leg={leg_id} get_broker_rest_quotes EXCEPTION: {exc}', flush=True)
             log.warning('[DHAN CHAIN] leg=%s broker_quotes error: %s', leg_id, exc)
         try:
             broker_depth = _fut_depth.result()
         except Exception as exc:
+            print(f'[DEBUG TRACE] leg={leg_id} get_broker_ws_depth EXCEPTION: {exc}', flush=True)
             log.warning('[DHAN CHAIN] leg=%s broker_ws_depth error: %s', leg_id, exc)
     ltp_count = sum(1 for v in broker_quotes.values() if v.get('ltp', 0) > 0)
     _dlap(f'get_broker_rest_quotes + get_broker_ws_depth in parallel (ltp resolved for {ltp_count}/{len(all_tok_ids)})')
-    # [DHAN CHAIN] quotes print suppressed
+    print(f'[DEBUG TRACE] leg={leg_id} broker_quotes returned {len(broker_quotes)} entries, '
+          f'ltp>0 for {ltp_count}/{len(all_tok_ids)}', flush=True)
 
     # ── 3c continued. REST depth fallback for whatever WS depth missed ────────
     # (a chain opened this instant, before its first Full packet arrived) —
@@ -1031,7 +1041,11 @@ def select_strike_live(
     atm      = atm_strike_override if atm_strike_override else _atm_from_spot(spot_price, underlying)
     sp       = _parse_sp(strike_param_raw)
 
+    print(f'[DEBUG TRACE] select_strike_live leg={leg_id} entry_kind={entry_kind} opt={opt} '
+          f'rows_for_opt={len(rows)} ce_rows={len(ce_rows)} pe_rows={len(pe_rows)} step={step} atm={atm}', flush=True)
+
     if not rows:
+        print(f'[DEBUG TRACE] leg={leg_id} NO ROWS for opt={opt} — returning None', flush=True)
         log.warning('[LIVE SELECT] leg=%s no rows for opt=%s', leg_id, opt)
         return None
 
@@ -1076,11 +1090,31 @@ def select_strike_live(
         ce_ltp = _safe_float(atm_ce.get('ltp')) or _mid_price(atm_ce)
         pe_ltp = _safe_float(atm_pe.get('ltp')) or _mid_price(atm_pe)
         straddle = ce_ltp + pe_ltp
+        print(f'[DEBUG TRACE] leg={leg_id} PremiumCloseToStraddle atm={atm} multiplier={multiplier} '
+              f'atm_ce_strike={atm_ce.get("strike")} atm_ce_ltp={atm_ce.get("ltp")} '
+              f'atm_pe_strike={atm_pe.get("strike")} atm_pe_ltp={atm_pe.get("ltp")} '
+              f'ce_ltp_used={ce_ltp} pe_ltp_used={pe_ltp} straddle={straddle}', flush=True)
         if straddle <= 0:
+            print(f'[DEBUG TRACE] leg={leg_id} BLOCKED straddle<=0 — returning None', flush=True)
             log.warning('[LIVE SELECT] leg=%s straddle=0 — skipping', leg_id)
             return None
         target = straddle * multiplier
-        row = min(rows, key=lambda r: abs(_safe_float(r.get('ltp')) - target))
+        # Only match against rows the chain actually has a live price for — an
+        # incomplete/rate-limited fetch (routinely the case for a big chain like
+        # SENSEX's, see broker_gateway.get_broker_rest_quotes' REST rate-gate)
+        # leaves most rows at ltp=0, and unfiltered min() by |ltp-target| happily
+        # "matches" one of those zeros as if it were a real premium — verified
+        # against a live SENSEX PremiumCloseToStraddle pick that landed on a
+        # 7800-point-away strike with ltp=0 while ce/pe_atm_price were both real.
+        priced_rows = [r for r in rows if _safe_float(r.get('ltp')) > 0]
+        print(f'[DEBUG TRACE] leg={leg_id} PremiumCloseToStraddle target={target} '
+              f'total_rows={len(rows)} priced_rows={len(priced_rows)}', flush=True)
+        if not priced_rows:
+            print(f'[DEBUG TRACE] leg={leg_id} BLOCKED chain not priced yet (0/{len(rows)} rows have ltp>0) — returning None', flush=True)
+            log.warning('[LIVE SELECT] leg=%s method=StraddlePct chain not priced yet (all ltp=0) — skipping', leg_id)
+            return None
+        row = min(priced_rows, key=lambda r: abs(_safe_float(r.get('ltp')) - target))
+        print(f'[DEBUG TRACE] leg={leg_id} PremiumCloseToStraddle picked strike={row.get("strike")} ltp={row.get("ltp")}', flush=True)
         entry_print(
             f'[LIVE SELECT] leg={leg_id} method=StraddlePct '
             f'atm={atm} ce={ce_ltp} pe={pe_ltp} straddle={round(straddle,2)} '
@@ -1186,7 +1220,9 @@ def select_strike_live(
         lower = _safe_float(sp.get('LowerRange') or 0)
         upper = _safe_float(sp.get('UpperRange') or 0)
         mid   = (lower + upper) / 2
-        valid = [r for r in rows if lower <= _match_price(r) <= upper]
+        # _match_price(r) > 0 excludes not-yet-priced rows (chain fetch still
+        # incomplete) — see PremiumCloseToStraddle's identical guard above.
+        valid = [r for r in rows if _match_price(r) > 0 and lower <= _match_price(r) <= upper]
         if not valid:
             entry_print(f'[LIVE SELECT] leg={leg_id} method=PremiumRange no strikes in [{lower},{upper}] — skipped')
             return None
@@ -1204,12 +1240,14 @@ def select_strike_live(
 
         if is_closest:
             # pick the strike whose price is absolutely nearest to target (above OR below)
+            # _match_price(r) > 0 excludes not-yet-priced rows — see
+            # PremiumCloseToStraddle's identical guard above.
             below = sorted(
-                [r for r in rows if _match_price(r) <= target_val],
+                [r for r in rows if 0 < _match_price(r) <= target_val],
                 key=lambda r: _match_price(r), reverse=True
             )
             above = sorted(
-                [r for r in rows if _match_price(r) >= target_val],
+                [r for r in rows if _match_price(r) >= target_val and _match_price(r) > 0],
                 key=lambda r: _match_price(r)
             )
             b = below[0] if below else None
@@ -1228,7 +1266,7 @@ def select_strike_live(
             entry_print(f'[LIVE SELECT] leg={leg_id} method=ClosestPremium target={target_val} → strike={row.get("strike")} price={_match_price(row)} diff={round(abs(_match_price(row) - target_val), 2)}')
         elif is_geq:
             candidates = sorted(
-                [r for r in rows if _match_price(r) >= target_val],
+                [r for r in rows if _match_price(r) >= target_val and _match_price(r) > 0],
                 key=lambda r: _match_price(r)
             )
             if not candidates:
@@ -1238,7 +1276,7 @@ def select_strike_live(
             entry_print(f'[LIVE SELECT] leg={leg_id} method=Premium ≥{target_val} → strike={row.get("strike")} price={_match_price(row)}')
         else:
             candidates = sorted(
-                [r for r in rows if _match_price(r) <= target_val],
+                [r for r in rows if 0 < _match_price(r) <= target_val],
                 key=lambda r: _match_price(r), reverse=True
             )
             if not candidates:
@@ -1288,9 +1326,12 @@ def select_strike_live(
          if abs(_safe_float(r.get('strike')) - final_str) <= step * 2],
     )
     entry_print(f'[LIVE SELECT] leg={leg_id} method={label} spot={spot_price} atm={atm} target={final_str} strikes_near_target={near}')
+    print(f'[DEBUG TRACE] leg={leg_id} StrikeType method={label} target_strike={final_str} '
+          f'strikes_near_target={near}', flush=True)
 
     row = _row_for_strike(final_str)
     if not row:
+        print(f'[DEBUG TRACE] leg={leg_id} BLOCKED no row found for target_strike={final_str} — returning None', flush=True)
         return None
     actual_strike = _safe_float(row.get('strike'))
     if actual_strike != final_str:
@@ -1298,5 +1339,6 @@ def select_strike_live(
             f'[LIVE SELECT] leg={leg_id} method={label} WARNING: '
             f'target={final_str} NOT in chain → nearest={actual_strike} selected instead'
         )
+    print(f'[DEBUG TRACE] leg={leg_id} StrikeType picked strike={actual_strike} ltp={row.get("ltp")}', flush=True)
     entry_print(f'[LIVE SELECT] leg={leg_id} method={label} → strike={actual_strike} ltp={_safe_float(row.get("ltp"))}')
     return _result(row, {'atm_strike': atm, 'offset': offset_n})

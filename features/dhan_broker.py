@@ -264,13 +264,15 @@ class DhanAdapter:
         correctly reports fully_covered=False from real data (not a guess), same as it
         would from a thin REST-sourced book.
 
-        REST fallback (/marketfeed/quote, rate-gated via dhan_quote_post_blocking) only for
-        symbols WS has no live tick for yet (e.g. just-subscribed, or a process not yet
-        warmed) — returns the full depth Dhan sends (typically 5 levels each side, with real
-        quantities), letting _walk_depth_for_qty walk past level 0 for a quantity bigger
-        than the top level alone holds.
+        REST fallback (via broker_gateway._dispatch_dhan_quotes_full — the same shared,
+        per-account rate-gated, coalescing dispatcher get_broker_rest_quotes uses) only
+        for symbols WS has no live tick for yet (e.g. just-subscribed, or a process not
+        yet warmed) — returns the full depth Dhan sends (typically 5 levels each side,
+        with real quantities), letting _walk_depth_for_qty walk past level 0 for a
+        quantity bigger than the top level alone holds. A token already warmed by an
+        unrelated option-chain build (or another concurrent MPP order for the same
+        strike) is served from that dispatcher's shared cache with zero REST call.
         """
-        from features.broker_gateway import dhan_quote_post_blocking
         from features.broker_gateway import broker_ticker_manager as _btm
 
         # sym_key ("EXCH:TRADINGSYMBOL") -> (security_id, exchange_segment)
@@ -309,33 +311,48 @@ class DhanAdapter:
                     continue
 
         if missing_by_segment:
+            # Routed through the shared coalescing dispatcher (broker_gateway.py)
+            # instead of a standalone dhan_quote_post_blocking call — a token
+            # this MPP order needs may already be sitting in _FULL_QUOTE_CACHE
+            # (warmed a moment ago by an option-chain build for the same
+            # strike), or another concurrent MPP/chain call for the identical
+            # token attaches to this one's in-flight dispatch instead of firing
+            # its own separate Dhan REST call. Reuses the SAME per-account
+            # rate-gate + retry-on-429 logic get_broker_rest_quotes uses, so
+            # this path no longer bypasses that protection.
             try:
-                resp = dhan_quote_post_blocking(missing_by_segment, self.access_token, self.client_id, timeout=10.0)
-                if resp is not None and resp.status_code == 200:
-                    raw = resp.json()
-                    data = raw.get('data') or raw
-                    token_to_sym_key = {tok: sk for sk, (tok, _seg) in resolved.items()}
-                    for segment_data in data.values():
-                        if not isinstance(segment_data, dict):
-                            continue
-                        for tok, info in segment_data.items():
-                            sym_key = token_to_sym_key.get(str(tok))
-                            if not sym_key or not isinstance(info, dict):
-                                continue
-                            depth = info.get('depth') or {}
+                from features.broker_gateway import _dispatch_dhan_quotes_full, _FULL_QUOTE_CACHE  # type: ignore
+                missing_tokens: list[str] = []
+                ws_segments_for_dispatch: dict[str, str] = {}
+                token_to_sym_key: dict[str, str] = {}
+                for segment, ids in missing_by_segment.items():
+                    for tok_int in ids:
+                        tok_str = str(tok_int)
+                        missing_tokens.append(tok_str)
+                        ws_segments_for_dispatch[tok_str] = segment
+                for sk, (tok, _seg) in resolved.items():
+                    token_to_sym_key[str(tok)] = sk
 
-                            def _levels(raw_levels: list) -> list[dict]:
-                                return [
-                                    {'price': float(lvl.get('price') or 0), 'quantity': int(lvl.get('quantity') or 0)}
-                                    for lvl in (raw_levels or []) if float(lvl.get('price') or 0) > 0
-                                ]
-
-                            result[sym_key] = {
-                                'last_price': float(info.get('last_price') or 0),
-                                'upper_circuit': 0.0,
-                                'lower_circuit': 0.0,
-                                'depth': {'buy': _levels(depth.get('buy')), 'sell': _levels(depth.get('sell'))},
-                            }
+                _throwaway_result: dict[str, dict] = {}
+                _raw_db = self.db._db if hasattr(self.db, '_db') else self.db
+                _dispatch_dhan_quotes_full(
+                    missing_tokens, ws_segments_for_dispatch, _raw_db, 0.0,
+                    _throwaway_result, client_id=self.client_id,
+                )
+                for tok_str in missing_tokens:
+                    sym_key = token_to_sym_key.get(tok_str)
+                    if not sym_key:
+                        continue
+                    cached = _FULL_QUOTE_CACHE.get(tok_str)
+                    if not cached:
+                        continue
+                    full_quote = cached[1]
+                    result[sym_key] = {
+                        'last_price': float(full_quote.get('ltp') or 0),
+                        'upper_circuit': 0.0,
+                        'lower_circuit': 0.0,
+                        'depth': full_quote.get('depth') or {'buy': [], 'sell': []},
+                    }
             except Exception as exc:
                 log.warning('[DHAN QUOTE] depth REST fetch failed: %s', exc)
 

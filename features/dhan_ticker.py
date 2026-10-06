@@ -635,16 +635,30 @@ class _DhanTickerManager:
             logger.warning("[DHAN CHAIN FEED] prewarm config load error: %s", exc)
         return []
 
+    # How far ahead of today's trade date an expiry still counts as "current
+    # cycle" — the only window admin-configured indices get prewarmed for.
+    # 14 days covers this week's expiry + next week's (verified against live
+    # SENSEX/NIFTY token counts: 1,906 tokens vs 7,138 for every future
+    # expiry the exchange has listed — SENSEX alone runs out to 2031-06-26,
+    # strikes that see literally zero trades until they're actually close).
+    # Comfortably clears Dhan's 5,000-token single-connection cap with room
+    # to spare for stocks/other underlyings, instead of forcing the chain-
+    # feed pool to auto-scale into a 2nd connection just for index prewarm.
+    PREWARM_CURRENT_CYCLE_DAYS = 14
+
     def _prewarm_index_chains(self, db, underlyings: list[str]) -> None:
         """
-        Subscribe ALL expiry chains for admin-configured index instruments
-        (stored in algo_subscribe_index collection, default: NIFTY + SENSEX)
-        at ticker startup — same always-on pattern as AlgoTest's
-        prices.algotest.in feed.
+        Subscribe CURRENT-CYCLE expiry chains (see PREWARM_CURRENT_CYCLE_DAYS)
+        for admin-configured index instruments (stored in algo_subscribe_index
+        collection, default: NIFTY + SENSEX) at ticker startup — same always-on
+        pattern as AlgoTest's prices.algotest.in feed, scoped to the contracts
+        that actually trade instead of every expiry the exchange has listed.
 
         Every user's strategy fires against an in-memory ltp_map dict read
-        instead of a REST call, regardless of which expiry they chose.
-        Non-configured underlyings are warmed on first use.
+        instead of a REST call, regardless of which expiry they chose — a
+        strategy on a far expiry outside this window still gets warmed on
+        first use (option_leg_prewarm.py / fetch_full_chain's own on-demand
+        warm_chain_tokens call), just not pre-subscribed at boot.
         """
         try:
             tok_col = db["active_option_tokens"]
@@ -658,6 +672,7 @@ class _DhanTickerManager:
             return
 
         today = nse_trade_date()
+        cutoff = (datetime.strptime(today, "%Y-%m-%d") + timedelta(days=self.PREWARM_CURRENT_CYCLE_DAYS)).strftime("%Y-%m-%d")
         # Only prewarm instruments present in both admin config and active spot tokens.
         active_set = set(underlyings) if underlyings else set()
         index_underlyings = [u for u in configured if not active_set or u in active_set]
@@ -665,13 +680,13 @@ class _DhanTickerManager:
             # print(f"[DHAN CHAIN FEED] prewarm skipped — configured={configured} not in active spot tokens={list(active_set)}")
             return
 
-        # print(f"[DHAN CHAIN FEED] prewarm instruments={index_underlyings}")
+        # print(f"[DHAN CHAIN FEED] prewarm instruments={index_underlyings} cutoff={cutoff}")
 
         for underlying in index_underlyings:
             try:
                 raw_expiries = tok_col.distinct(
                     "expiry",
-                    {"broker": "dhan", "instrument": underlying, "expiry": {"$gte": today}},
+                    {"broker": "dhan", "instrument": underlying, "expiry": {"$gte": today, "$lte": cutoff}},
                 )
                 expiries = sorted(str(e)[:10] for e in raw_expiries if e)
                 if not expiries:

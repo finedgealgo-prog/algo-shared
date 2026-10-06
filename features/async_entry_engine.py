@@ -740,21 +740,42 @@ async def _async_process_momentum_pending_feature_legs_ff(
 
         strike_locked = bool(strike not in (None, '') and token)
         ws_ltp_for_locked = _safe_float((ltp_map or {}).get(str(token))) if (strike_locked and token) else 0.0
+        print(f'[DEBUG TRACE] leg={leg_id} underlying={underlying} feature={feat_feature} '
+              f'entry_kind={entry_kind} strike_locked={strike_locked} ws_ltp_for_locked={ws_ltp_for_locked} '
+              f'existing_strike={strike} existing_token={token}', flush=True)
         if strike_locked and ws_ltp_for_locked > 0:
             chain_ltp = ws_ltp_for_locked
+            print(f'[DEBUG TRACE] leg={leg_id} using locked WS ltp={chain_ltp} — skipping chain fetch', flush=True)
         else:
             try:
-                from features.live_option_chain import fetch_full_chain, select_strike_live
+                from features.live_option_chain import fetch_full_chain, select_strike_live, entry_needs_greeks
                 opt_norm = option_type.upper()
+                # Must match execution_socket.py's sync entry path's compute_greeks
+                # exactly (both call entry_needs_greeks(entry_kind) — see that
+                # function's docstring for which entry kinds need it). fetch_full_chain
+                # keys its single-flight lock + 2s cache on (underlying, expiry,
+                # strike_window, compute_greeks) — this engine defaulting to True
+                # while execution_socket.py computed False for the SAME leg/entry_kind
+                # meant the two engines (both of which evaluate every running trade,
+                # confirmed firing back-to-back for the same leg_id) never shared a
+                # cache entry: each independently blasted Dhan's REST quote endpoint
+                # with its own full-chain batch for the identical (underlying, expiry)
+                # at the same moment, doubling real request volume and self-inflicting
+                # 429s that a single blocking call alone would not have hit.
+                _want_greeks = entry_needs_greeks(entry_kind)
 
                 expiry_broker_filter: dict = {}
                 try:
                     expiry_broker_filter = {'broker': await _async_get_active_feed_broker(adb)}
                 except Exception:
                     pass
+                print(f'[DEBUG TRACE] leg={leg_id} resolving expiry underlying={underlying} opt={opt_norm} '
+                      f'trade_date={trade_date} expiry_kind={expiry_kind} broker_filter={expiry_broker_filter}', flush=True)
                 live_expiry = await _async_resolve_expiry_from_tokens(adb, underlying, opt_norm, trade_date, expiry_kind, broker_filter=expiry_broker_filter)
+                print(f'[DEBUG TRACE] leg={leg_id} resolved live_expiry={live_expiry or "NONE"}', flush=True)
                 if not live_expiry:
                     entry_print(f'[ASYNC MOMENTUM PENDING] leg={leg_id} no expiry in active_option_tokens — skipping')
+                    print(f'[DEBUG TRACE] leg={leg_id} BLOCKED reason=expiry_missing', flush=True)
                     await _async_record_live_entry_blocked(
                         adb, trade, leg_id, 'expiry_missing',
                         f'No {expiry_kind} expiry found in active_option_tokens for {underlying} {opt_norm}.',
@@ -762,18 +783,34 @@ async def _async_process_momentum_pending_feature_legs_ff(
                     )
                     continue
 
-                cache_key = (underlying, live_expiry)
-                if cache_key not in live_chain_cache:
+                cache_key = (underlying, live_expiry, _want_greeks)
+                _cache_hit = cache_key in live_chain_cache
+                print(f'[DEBUG TRACE] leg={leg_id} chain cache_key={cache_key} cache_hit={_cache_hit} '
+                      f'compute_greeks={_want_greeks}', flush=True)
+                if not _cache_hit:
                     # fetch_full_chain does broker REST + chain-wide Black-Scholes
                     # greeks; already has its own 2s TTL + single-flight lock
                     # (live_option_chain.py) so this is cheap on cache hits even
-                    # dispatched via a thread.
+                    # dispatched via a thread. compute_greeks must match
+                    # execution_socket.py's sync path (see entry_needs_greeks import
+                    # comment above) so both engines share the same internal cache
+                    # key/single-flight group for the same leg instead of each
+                    # firing an independent REST batch for the identical chain.
+                    print(f'[DEBUG TRACE] leg={leg_id} calling fetch_full_chain underlying={underlying} '
+                          f'expiry={live_expiry} spot_price={spot_price} compute_greeks={_want_greeks}', flush=True)
                     live_chain_cache[cache_key] = await asyncio.to_thread(
-                        fetch_full_chain, MongoData(), underlying, live_expiry, spot_price, leg_id=leg_id,
+                        fetch_full_chain, MongoData(), underlying, live_expiry, spot_price,
+                        leg_id=leg_id, compute_greeks=_want_greeks,
                     )
                 chain = live_chain_cache[cache_key]
+                _ce_n, _pe_n = len(chain.get('CE') or []), len(chain.get('PE') or [])
+                _ce_priced = sum(1 for r in (chain.get('CE') or []) if _safe_float(r.get('ltp')) > 0)
+                _pe_priced = sum(1 for r in (chain.get('PE') or []) if _safe_float(r.get('ltp')) > 0)
+                print(f'[DEBUG TRACE] leg={leg_id} chain fetched CE_rows={_ce_n} (priced={_ce_priced}) '
+                      f'PE_rows={_pe_n} (priced={_pe_priced})', flush=True)
                 if not chain.get('CE') and not chain.get('PE'):
                     entry_print(f'[ASYNC MOMENTUM PENDING] leg={leg_id} empty chain {underlying} {live_expiry} — skipping')
+                    print(f'[DEBUG TRACE] leg={leg_id} BLOCKED reason=chain_empty underlying={underlying} expiry={live_expiry}', flush=True)
                     await _async_record_live_entry_blocked(
                         adb, trade, leg_id, 'chain_empty',
                         f'Option chain for {underlying} {live_expiry} came back empty (no CE/PE rows).',
@@ -785,12 +822,18 @@ async def _async_process_momentum_pending_feature_legs_ff(
                     opt_rows = chain.get(opt_norm) or []
                     locked_row = next((r for r in opt_rows if _safe_float(r.get('strike')) == _safe_float(strike)), None)
                     chain_ltp = _safe_float((locked_row or {}).get('ltp'))
+                    print(f'[DEBUG TRACE] leg={leg_id} strike_locked lookup strike={strike} '
+                          f'found_row={bool(locked_row)} chain_ltp={chain_ltp}', flush=True)
                     if token and chain_ltp > 0 and ltp_map is not None:
                         ltp_map[token] = chain_ltp
                 else:
+                    print(f'[DEBUG TRACE] leg={leg_id} calling select_strike_live entry_kind={entry_kind} '
+                          f'strike_parameter={strike_param_raw!r} opt={opt_norm} spot={spot_price}', flush=True)
                     sel = select_strike_live(chain, entry_kind, strike_param_raw, opt_norm, position_str, spot_price, underlying, leg_id=leg_id)
+                    print(f'[DEBUG TRACE] leg={leg_id} select_strike_live result={sel}', flush=True)
                     if not sel:
                         entry_print(f'[ASYNC MOMENTUM PENDING] leg={leg_id} no strike found — skipping')
+                        print(f'[DEBUG TRACE] leg={leg_id} BLOCKED reason=strike_missing', flush=True)
                         await _async_record_live_entry_blocked(
                             adb, trade, leg_id, 'strike_missing',
                             f'Could not select a strike for {underlying} {live_expiry} {opt_norm} '
@@ -809,6 +852,9 @@ async def _async_process_momentum_pending_feature_legs_ff(
                     if token and chain_ltp > 0 and ltp_map is not None:
                         ltp_map[token] = chain_ltp
             except Exception as exc:
+                import traceback
+                print(f'[DEBUG TRACE] leg={leg_id} EXCEPTION in chain/strike resolve: {exc}', flush=True)
+                traceback.print_exc()
                 log.warning('async live chain resolve error leg=%s: %s', leg_id, exc)
                 await _async_record_live_entry_blocked(
                     adb, trade, leg_id, 'resolve_exception',

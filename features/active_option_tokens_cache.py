@@ -104,7 +104,26 @@ def get_contracts(db, instrument: str, expiry: str, broker: str | None = None) -
     (verified against live data), so the regex prefix match is exactly the dict-key match here.
     """
     _refresh_if_stale(db)
-    docs = _state["contracts_by_instrument_expiry"].get((str(instrument), str(expiry)), [])
+    key = (str(instrument), str(expiry))
+    docs = _state["contracts_by_instrument_expiry"].get(key)
+    if docs is None:
+        # Genuine cache miss for a key this process's once-a-day snapshot never
+        # saw — e.g. this expiry's contracts were synced into active_option_tokens
+        # (dhan_token_sync.py) AFTER _refresh_if_stale's snapshot was already
+        # taken for today (it only rebuilds once per IST calendar day — see its
+        # docstring). Without this fallback, fetch_full_chain silently gets
+        # {'CE': [], 'PE': []} for that (instrument, expiry) for the rest of the
+        # day — a live "chain_empty" entry-blocked case confirmed for SENSEX's
+        # 2026-09-03 expiry despite the docs genuinely existing in Mongo. This
+        # path only fires on a real miss (empty snapshot lookup), not the hot
+        # path, so the extra round trip here doesn't reintroduce the per-tick
+        # repeat-query cost this cache exists to avoid.
+        docs = list(db._db["active_option_tokens"].find(
+            {"instrument": str(instrument), "expiry": {"$regex": f"^{expiry}"}},
+            {"_id": 0},
+        ))
+        if docs:
+            _state["contracts_by_instrument_expiry"][key] = docs
     if broker is None:
         return docs
     return [d for d in docs if str(d.get("broker") or "") == broker]
