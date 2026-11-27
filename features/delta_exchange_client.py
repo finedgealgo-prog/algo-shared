@@ -918,3 +918,199 @@ def fetch_option_chain_rest(underlying: str, expiry: str = "") -> dict:
     payload["expiries"] = expiries
     payload["source"] = "rest"
     return payload
+
+
+# ── Realized P&L history (Crypto "PnL Analysis" page) ───────────────────────
+# Source: GET /v2/wallet/transactions — Delta's own ledger, so every realized $
+# already lands here with Delta's own math (no re-deriving P&L from fills):
+#   cashflow    → realized P&L of a closed/reduced position (meta_data.product_symbol)
+#   settlement  → P&L of an option that expired while still open (12:00 UTC)
+#   funding     → perpetual funding payments (P&L too, can be either sign)
+#   commission  → trading fee incl. GST (always ≤ 0) — reported as charges, kept
+#                 out of gross P&L the same way flat.php keeps brokerage separate
+#   deposit / withdrawal → capital movements, never P&L
+#   referral_bonus etc. (REF_USD asset) → ignored, not trading P&L
+# Confirmed live (2026-11-26): full history (~10.6k rows since 2026-08-28) pages
+# through in ~8s at page_size=500, so it's fetched whole and cached briefly
+# rather than mirrored into Mongo.
+_PNL_TYPES = {"cashflow", "settlement", "funding"}
+_CHARGE_TYPES = {"commission"}
+_WALLET_TX_CACHE_TTL = 60.0
+# Keyed by api_key so several Delta accounts (crypto PnL page's account dropdown)
+# each keep their own cache.
+_wallet_tx_cache: dict[str, dict[str, Any]] = {}
+
+
+def fetch_delta_wallet_transactions(db, *, force: bool = False, creds: dict | None = None) -> list[dict]:
+    """Every wallet transaction on the account, newest first. Raises on a Delta
+    error so the caller can surface it instead of silently showing zero P&L."""
+    now = time.time()
+    creds = creds or get_delta_credentials(db)
+    if not creds or not creds.get("api_key") or not creds.get("api_secret"):
+        raise RuntimeError("Delta Exchange isn't configured (kite_market_config: broker=deltaExchange missing/disabled).")
+    cached = _wallet_tx_cache.get(creds["api_key"])
+    if not force and cached and now - cached["at"] < _WALLET_TX_CACHE_TTL:
+        return cached["rows"]
+    path = "/v2/wallet/transactions"
+    rows: list[dict] = []
+    after: str | None = None
+    for _ in range(400):  # 200k rows hard cap — never loop forever on a runaway cursor
+        query = "?page_size=500" + (f"&after={after}" if after else "")
+        headers = _signed_headers("GET", path, query, "", creds["api_key"], creds["api_secret"])
+        data = requests.get(f"{DELTA_REST_BASE}{path}{query}", headers=headers, timeout=20).json()
+        if not data.get("success"):
+            error = (data.get("error") or {}).get("code") or data.get("error") or "unknown error"
+            raise RuntimeError(f"Delta rejected the wallet transactions request: {error}")
+        page = data.get("result") or []
+        rows.extend(page)
+        after = (data.get("meta") or {}).get("after")
+        if not after or not page:
+            break
+    _wallet_tx_cache[creds["api_key"]] = {"at": now, "rows": rows}
+    return rows
+
+
+_order_history_cache: dict[str, dict[str, Any]] = {}
+
+
+def fetch_delta_order_history(db, *, force: bool = False, creds: dict | None = None) -> list[dict]:
+    """Every order on the account (GET /v2/orders/history), newest first. Each
+    closing order carries Delta's own realized P&L in meta_data.pnl — the same
+    figure Delta's UI shows as P&L. Cached like the wallet ledger."""
+    now = time.time()
+    creds = creds or get_delta_credentials(db)
+    if not creds or not creds.get("api_key") or not creds.get("api_secret"):
+        raise RuntimeError("Delta Exchange isn't configured (kite_market_config: broker=deltaExchange missing/disabled).")
+    cached = _order_history_cache.get(creds["api_key"])
+    if not force and cached and now - cached["at"] < _WALLET_TX_CACHE_TTL:
+        return cached["rows"]
+    path = "/v2/orders/history"
+    rows: list[dict] = []
+    after: str | None = None
+    for _ in range(400):
+        query = "?page_size=500" + (f"&after={after}" if after else "")
+        headers = _signed_headers("GET", path, query, "", creds["api_key"], creds["api_secret"])
+        data = requests.get(f"{DELTA_REST_BASE}{path}{query}", headers=headers, timeout=20).json()
+        if not data.get("success"):
+            error = (data.get("error") or {}).get("code") or data.get("error") or "unknown error"
+            raise RuntimeError(f"Delta rejected the order history request: {error}")
+        page = data.get("result") or []
+        rows.extend(page)
+        after = (data.get("meta") or {}).get("after")
+        if not after or not page:
+            break
+    _order_history_cache[creds["api_key"]] = {"at": now, "rows": rows}
+    return rows
+
+
+def build_delta_pnl_history(rows: list[dict], tz_name: str = "utc", orders: list[dict] | None = None) -> dict:
+    """Buckets wallet transactions into one row per calendar day (UTC by default,
+    matching this module's crypto day convention; "ist" for India-day bucketing).
+    All amounts are USD — the frontend converts with get_usd_inr_rate.
+
+    With `orders` (fetch_delta_order_history), trading P&L comes from each closing
+    order's own realized pnl (meta_data.pnl), dated when the order closed — this
+    matches Delta's UI. Wallet `cashflow` rows are then ignored for P&L: they're
+    raw premium cash (+premium when a short is opened, −cost when it's bought back),
+    so a day's cashflow includes premium for positions that close on a later day.
+    Without `orders` the older cashflow-based behaviour is kept."""
+    tz = IST if tz_name == "ist" else timezone.utc
+    pnl_types = _PNL_TYPES - {"cashflow"} if orders is not None else _PNL_TYPES
+    days: dict[str, dict[str, Any]] = {}
+    deposits = withdrawals = 0.0
+    for row in rows:
+        if str(row.get("asset_symbol") or "") != "USD":
+            continue
+        tx_type = str(row.get("transaction_type") or "")
+        try:
+            amount = float(row.get("amount") or 0)
+            created = datetime.fromisoformat(str(row.get("created_at")).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            continue
+        if tx_type == "deposit":
+            deposits += amount
+            continue
+        if tx_type == "withdrawal":
+            withdrawals += amount
+            continue
+        if tx_type not in pnl_types and tx_type not in _CHARGE_TYPES:
+            continue
+        key = created.astimezone(tz).strftime("%Y-%m-%d")
+        day = days.setdefault(key, {"date": key, "pnl": 0.0, "charges": 0.0, "brokerage": 0.0, "gst": 0.0, "trades": 0, "symbols": set()})
+        if tx_type in pnl_types:
+            day["pnl"] += amount
+            if tx_type != "funding":
+                day["trades"] += 1
+        else:
+            day["charges"] += -amount  # commission arrives negative; report charges as a positive cost
+            # Delta splits each commission into its own fee and GST (meta_data) —
+            # brokerage = Delta's fee, gst = government tax. Anything the split doesn't
+            # account for (missing meta) is counted as brokerage so the two always sum
+            # back to `charges`.
+            meta = row.get("meta_data") or {}
+            try:
+                gst = -float(meta.get("gst") or 0)
+            except (TypeError, ValueError):
+                gst = 0.0
+            day["gst"] += gst
+            day["brokerage"] += -amount - gst
+        symbol = (row.get("meta_data") or {}).get("product_symbol")
+        if symbol:
+            day["symbols"].add(symbol)
+    # The wallet ledger API only reaches back so far (orders go further). For orders
+    # older than its first row, charges come from the order's own paid_commission
+    # (fee incl. GST; split back out at Delta's 18% GST) so those days aren't fee-free.
+    ledger_start = min(
+        (str(r.get("created_at") or "") for r in rows if r.get("created_at")),
+        default="",
+    )
+    for order in orders or []:
+        meta = order.get("meta_data") or {}
+        order_time = str(order.get("updated_at") or order.get("created_at") or "")
+        if order.get("state") == "closed" and ledger_start and order_time < ledger_start:
+            try:
+                fee = float(order.get("paid_commission") or 0)
+                fee_at = datetime.fromisoformat(order_time.replace("Z", "+00:00"))
+            except (TypeError, ValueError):
+                fee = 0.0
+            if fee:
+                key = fee_at.astimezone(tz).strftime("%Y-%m-%d")
+                day = days.setdefault(key, {"date": key, "pnl": 0.0, "charges": 0.0, "brokerage": 0.0, "gst": 0.0, "trades": 0, "symbols": set()})
+                day["charges"] += fee
+                day["brokerage"] += fee / 1.18
+                day["gst"] += fee - fee / 1.18
+        if order.get("state") != "closed" or meta.get("pnl") in (None, ""):
+            continue
+        try:
+            pnl = float(meta.get("pnl") or 0)
+            closed = datetime.fromisoformat(str(order.get("updated_at") or order.get("created_at")).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            continue
+        key = closed.astimezone(tz).strftime("%Y-%m-%d")
+        day = days.setdefault(key, {"date": key, "pnl": 0.0, "charges": 0.0, "brokerage": 0.0, "gst": 0.0, "trades": 0, "symbols": set()})
+        day["pnl"] += pnl
+        day["trades"] += 1
+        symbol = order.get("product_symbol")
+        if symbol:
+            day["symbols"].add(symbol)
+    daily = []
+    for key in sorted(days):
+        d = days[key]
+        daily.append({
+            "date": key,
+            "pnl": round(d["pnl"], 6),
+            "charges": round(d["charges"], 6),
+            "brokerage": round(d["brokerage"], 6),
+            "gst": round(d["gst"], 6),
+            "net": round(d["pnl"] - d["charges"], 6),
+            "trades": d["trades"],
+            "symbols": len(d["symbols"]),
+        })
+    return {
+        "daily": daily,
+        "deposits": round(deposits, 6),
+        "withdrawals": round(-withdrawals, 6),  # positive figure
+        "first_date": daily[0]["date"] if daily else "",
+        "last_date": daily[-1]["date"] if daily else "",
+        "tz": "ist" if tz is IST else "utc",
+    }
